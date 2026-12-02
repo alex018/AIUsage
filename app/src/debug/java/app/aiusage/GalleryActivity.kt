@@ -18,7 +18,8 @@ class GalleryActivity : Activity() {
         val dark = intent.getBooleanExtra("dark", true)
         val more = intent.getIntExtra("more", 0).toFloat() // extra height (dp), like a widget taller than it needs
         val density = 1.5f
-        val data = WidgetModel.demo(System.currentTimeMillis(), count = n)
+        val names = intent.getStringExtra("names")?.split(',')?.map { it.trim().replace("_", " ") }.orEmpty() // e.g. "Claude,Codex,AG_Gemini,AG_Claude"
+        val data = WidgetModel.demo(System.currentTimeMillis(), names = names, count = n)
         val gap = 16f
         val cols = 2
         val cellW = 380f

@@ -1,0 +1,160 @@
+import { PROVIDERS, STALE_MS } from "./providers.js";
+import { assess, ago, STATUS, worstMeter } from "./pace.js";
+import { normalizeLook, renderLimits, lookPicker, escapeHtml as escape } from "./looks.js";
+
+const icons = {
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 18 17"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 4h6v6M20 4l-8 8M10 4H4v16h16v-6"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></svg>',
+  looks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>',
+};
+// Provider responses are untrusted text. Escape all interpolated text; never render page HTML.
+const button = (action, id, label, className = "text-button") => `<button class="${className}" data-action="${action}" data-id="${id}">${escape(label)}</button>`;
+
+function renderMeter(raw, saved, now) {
+  const item = assess(raw, now);
+  const unknown = saved || item.expired;
+  const status = unknown ? "unknown" : item.status;
+  const resetDate = raw.resetsAtMs === null ? "Reset time not provided" : new Date(raw.resetsAtMs).toLocaleString();
+  return `<div class="meter ${status}">
+    <div class="meter-heading"><span>${escape(raw.label)}</span><span class="percent">${Math.round(raw.percent)}<small>%</small></span></div>
+    <div class="track" role="progressbar" aria-label="${escape(raw.label)} used${unknown ? " (saved reading)" : ""}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, raw.percent)}" aria-valuetext="${escape(`${raw.percent}% used`)}">
+      <span class="fill" style="width:${Math.min(100, raw.percent)}%"></span>
+      ${!unknown && item.pace !== null ? `<span class="pace-mark" style="left:${item.pace}%" title="Even pace: ${Math.round(item.pace)}%"></span>` : ""}
+    </div>
+    <div class="meter-caption"><span title="${escape(resetDate)}">${item.expired ? "Reset passed · refresh needed" : item.resetIn ? `Resets in ${escape(item.resetIn)}` : "Reset time unavailable"}</span>
+      ${!unknown && item.runsOutIn ? `<span class="forecast">May run out in ${escape(item.runsOutIn)}</span>` : ""}</div>
+  </div>`;
+}
+
+function renderProvider(provider, state, now, look, dashboard) {
+  const snapshot = state.snapshot;
+  const refreshing = state.refreshing && now - state.lastAttemptMs < 90_000;
+  const saved = Boolean(snapshot && (state.error || now - snapshot.fetchedAtMs >= STALE_MS));
+  const meters = snapshot?.meters || [];
+  const worst = worstMeter(meters, now);
+  const expired = meters.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now);
+  const status = !snapshot || saved || expired ? "unknown" : worst?.status || "good";
+  const statusLabel = refreshing ? "Refreshing" : saved ? "Saved reading" : state.error ? (state.needsSignIn ? "Sign in needed" : "Refresh failed") : expired ? "Refresh needed" : state.enabled
+    ? (snapshot ? STATUS[status]?.label || "Connected" : "Not synced") : "Not connected";
+  const menu = state.enabled ? `<details class="service-menu"><summary aria-label="Manage ${provider.name}" title="Manage ${provider.name}">•••</summary><div class="menu-items">
+    ${button("open", provider.id, "Open usage page")}${button("refresh", provider.id, "Refresh usage")}${!dashboard ? button("expand", provider.id, "View full dashboard") : ""}${button("disconnect", provider.id, "Disconnect", "text-button danger")}
+    <p>Disconnect clears saved usage.<br>Your website sign-in stays active.</p></div></details>` : "";
+  const pick = list => {
+    const primary = list.filter(meter => !meter.label.startsWith("Code review") && (meter.windowMs === 18000000 || meter.label === "Weekly"));
+    return primary.length ? primary : list.slice(0, 2);
+  };
+  // Services with several pools (Antigravity) show each pool as its own pair of limits.
+  const groups = [...new Set(meters.map(meter => meter.group).filter(Boolean))];
+  const main = groups.length ? meters : pick(meters);
+  const extra = meters.filter(meter => !main.includes(meter));
+  const poolTitle = group => ({ Gemini: "Gemini models", Claude: "Claude and GPT models" })[group] || `${group} models`;
+  const limits = groups.length
+    ? groups.map(group => `<div class="pool"><div class="pool-title">${escape(poolTitle(group))}</div>${renderLimits(pick(meters.filter(meter => meter.group === group)).toSorted((a, b) => (a.windowMs || 0) - (b.windowMs || 0)), saved, now, look)}</div>`).join("")
+    : renderLimits(main, saved, now, look);
+  const statusHtml = `<span class="status ${status} ${refreshing ? "syncing" : ""}"><i></i>${statusLabel}</span>`;
+  const updated = snapshot ? `<span class="updated-at" title="${escape(new Date(snapshot.fetchedAtMs).toLocaleString())}">${ago(snapshot.fetchedAtMs, now)}</span>` : "";
+  const errorBody = state.error ? `<div class="service-error" role="status">${escape(state.error)} ${button("open", provider.id, state.needsSignIn ? "Sign in ↗" : "Open page ↗")}</div>` : "";
+  const errorHelp = state.error && !dashboard ? `<details class="error-details"><summary aria-label="${provider.name} refresh error">Details</summary>${errorBody}</details>` : "";
+  const empty = refreshing ? "Reading your usage from Chrome…" : state.error && !state.needsSignIn
+    ? `No usage reading yet. ${button("open", provider.id, "Open usage page ↗")}`
+    : "Finish signing in on the service’s website, then refresh your usage here.";
+  return `<article class="service-card ${provider.id} ${!state.enabled ? "disconnected" : ""}" aria-label="${provider.detail}">
+    <div class="service-heading"><div class="provider-mark" aria-hidden="true">${provider.mark}</div><div class="provider-title"><h2>${provider.name}${snapshot?.plan ? `<span class="plan">${escape(snapshot.plan)}</span>` : ""}</h2>${dashboard ? `<p>${provider.detail}</p>` : `<div class="popup-status">${statusHtml}</div>`}</div>${!dashboard && state.enabled ? `<div class="card-meta">${updated}${errorHelp}</div>` : ""}${menu}
+      ${!state.enabled ? button("connect", provider.id, "Connect", "connect-button") : ""}</div>
+    ${state.enabled ? `${dashboard ? `<div class="connection-line">${statusHtml}${snapshot ? `Updated ${updated}` : ""}</div>${errorBody}` : ""}
+      ${snapshot ? (main.length ? limits : '<p class="empty-copy">No subscription limits were reported for this plan.</p>') : `<p class="empty-copy">${empty}</p>`}
+      ${dashboard && (extra.length || snapshot?.notes?.length) ? `<details class="extra"><summary>More usage details</summary>${extra.map(meter => renderMeter(meter, saved, now)).join("")}${(snapshot.notes || []).map(note => `<p class="note">${escape(note)}</p>`).join("")}</details>` : ""}`
+    : `<p class="connect-copy">Use your Chrome sign-in to see your limits.</p>`}
+  </article>`;
+}
+
+export async function mountApp(bridge) {
+  const root = document.getElementById("app");
+  const dashboard = new URLSearchParams(location.search).get("view") === "dashboard";
+  document.body.classList.toggle("dashboard", dashboard);
+  let data = { providers: {}, version: "", look: "big" }, filter = "all", busy = false, notice = "", loading = true, choosingLook = false;
+  let renderQueued = false, stopped = false;
+  function draw() {
+    if (stopped) return;
+    const now = Date.now();
+    const look = normalizeLook(data.look);
+    root.dataset.look = look;
+    const states = Object.values(data.providers);
+    const connected = states.filter(state => state.enabled).length;
+    const snapshots = states.filter(state => state.enabled && state.snapshot);
+    const fresh = snapshots.filter(state => !state.error && now - state.snapshot.fetchedAtMs < STALE_MS);
+    const worst = worstMeter(fresh.flatMap(state => state.snapshot.meters), now);
+    const incomplete = states.some(state => state.enabled && (state.error || !state.snapshot || now - state.snapshot.fetchedAtMs >= STALE_MS || state.snapshot.meters.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now)));
+    const summary = !connected ? "Your limits, at a glance." : incomplete ? "Let’s get you up to date." : !worst ? "You’re connected." : { good: "Room to keep creating.", warn: "Keep an eye on your pace.", bad: "A good moment to slow down." }[worst.status];
+    const subtitle = !connected ? "Connect your accounts to see your usage."
+      : `${connected} of ${PROVIDERS.length} connected${incomplete ? " · Refresh needed" : " · All up to date"}`;
+    const visible = PROVIDERS.filter(provider => filter !== "connected" || data.providers[provider.id]?.enabled);
+    const refreshing = busy || states.some(state => state.refreshing && now - state.lastAttemptMs < 90_000);
+    root.innerHTML = `<header class="app-header"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AIUsage</span></div>
+      <div class="header-actions"><span class="private-label">${icons.shield} On your device</span><button class="icon-button" data-action="choose-looks" title="Choose your look" aria-label="Choose your look">${icons.looks}</button>${!dashboard ? `<button class="icon-button" data-action="expand" title="Open dashboard" aria-label="Open dashboard">${icons.expand}</button>` : ""}</div></header>
+      <main><section class="overview"><div class="eyebrow">YOUR AI, IN BALANCE</div><h1>${summary}</h1><p>${subtitle}</p></section>
+      <div class="list-toolbar"><div class="filters" aria-label="Service filter"><button data-action="filter" data-id="all" aria-pressed="${filter === "all"}">All services</button><button data-action="filter" data-id="connected" aria-pressed="${filter === "connected"}">Connected <span>${connected}</span></button></div><span class="service-count">${String(visible.length).padStart(2, "0")} SERVICES</span></div>
+      ${notice ? `<p class="notice" role="alert">${escape(notice)}</p>` : ""}
+      <div class="services ${visible.length > 3 ? "many" : ""}" aria-busy="${loading}">${visible.map(provider => renderProvider(provider, data.providers[provider.id] || {}, now, look, dashboard)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
+      <p class="pace-explainer">${look === "batteries" ? "Battery charge shows usage left · Colour shows your pace" : ["traffic", "one_number"].includes(look) ? "Colour shows your pace · Hover over a limit for details" : '<span class="pace-sample"></span> Dotted mark = even pace · Hover for details'}</p>
+      </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span></div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh" ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
+  }
+  async function load() {
+    const result = await bridge.send({ type: "state" });
+    if (!result?.ok) throw new Error(result?.error || "Could not connect to AIUsage. Reload the extension and try again.");
+    data = result;
+    loading = false;
+    draw();
+  }
+  function scheduleLoad() {
+    if (renderQueued || stopped) return;
+    renderQueued = true;
+    queueMicrotask(() => { renderQueued = false; load().catch(error => { notice = error.message; draw(); }); });
+  }
+  root.addEventListener("click", async event => {
+    const target = event.target.closest("button[data-action]");
+    if (!target || target.disabled) return;
+    const action = target.dataset.action, id = target.dataset.id;
+    if (action === "filter") { filter = id; draw(); return; }
+    if (action === "choose-looks") { choosingLook = true; draw(); root.querySelector('[data-action="close-looks"]').focus(); return; }
+    if (action === "close-looks") { choosingLook = false; draw(); root.querySelector('[data-action="choose-looks"]').focus(); return; }
+    try {
+      notice = "";
+      if (action === "expand") { await bridge.expand(); return; }
+      if (action === "refresh") { busy = true; draw(); }
+      const response = await bridge.send({ type: action, ...(id ? { id } : {}) });
+      if (!response?.ok) throw new Error(response?.error || "The request could not be completed.");
+      if (action === "set-look") choosingLook = false;
+      await load();
+    } catch (error) { notice = error.message; }
+    finally { busy = false; draw(); }
+  });
+  root.addEventListener("keydown", event => {
+    if (!choosingLook) return;
+    if (event.key === "Escape") { event.preventDefault(); choosingLook = false; draw(); root.querySelector('[data-action="choose-looks"]').focus(); }
+    else if (event.key === "Tab") {
+      const buttons = [...root.querySelectorAll('.looks-panel button')];
+      const first = buttons[0], last = buttons.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  });
+  const unsubscribe = bridge.subscribe(scheduleLoad);
+  const timer = setInterval(draw, 60_000);
+  window.addEventListener("pagehide", () => { stopped = true; clearInterval(timer); unsubscribe?.(); }, { once: true });
+  try {
+    await load();
+    // Cached readings render first; refresh in the worker survives closing the popup.
+    const due = PROVIDERS.filter(provider => {
+      const state = data.providers[provider.id];
+      return state?.enabled && (!state.lastAttemptMs || Date.now() - state.lastAttemptMs > 60_000);
+    });
+    for (const provider of due) {
+      bridge.send({ type: "refresh", id: provider.id }).then(result => {
+        if (!result?.ok) throw new Error(result?.error || "Could not refresh usage.");
+        scheduleLoad();
+      }).catch(error => { notice = error.message; draw(); });
+    }
+  } catch (error) { loading = false; notice = error.message; draw(); }
+}

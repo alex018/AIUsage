@@ -41,7 +41,7 @@ fun previewData(context: Context, only: List<Provider> = emptyList()): WidgetDat
     val now = System.currentTimeMillis()
     val real = WidgetModel.build(context, now, only)
     return if (real.message == null && !Store.demo(context)) real
-    else WidgetModel.demo(now, names = only.map { it.title.substringBefore(' ') }.map { if (it == "Claude") "Claude" else if (it == "ChatGPT") "Codex" else it })
+    else WidgetModel.demo(now, names = only.flatMap { WidgetModel.demoNames(it) })
 }
 
 @Composable

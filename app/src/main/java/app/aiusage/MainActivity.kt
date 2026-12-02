@@ -133,7 +133,7 @@ private fun Screen(onRefresh: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
                                 Text("Widget ${i + 1}", style = MaterialTheme.typography.titleMedium)
-                                val shown = Store.services(context, id).ifEmpty { Provider.ALL.filter { it.signedIn() }.take(WidgetStyle.MAX_SERVICES) }
+                                val shown = Store.services(context, id).ifEmpty { Provider.fitting(Provider.ALL.filter { it.signedIn() }) }
                                 Text(Store.style(context, id).title + (if (shown.isNotEmpty()) " · " + shown.joinToString(", ") { it.title.substringBefore(' ') } else ""),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -158,7 +158,7 @@ private fun Screen(onRefresh: () -> Unit) {
                     }) { Text("Clear log") }
                 }
                 Text(
-                    "Privacy: this app talks only to claude.ai, chatgpt.com and gemini.google.com (and Google's sign-in for Gemini), and to nothing else (no server of ours, no ads, no tracking). " +
+                    "Privacy: this app talks only to claude.ai, chatgpt.com, gemini.google.com and antigravity.google.com (and Google's sign-in), and to nothing else (no server of ours, no ads, no tracking). " +
                         "You sign in on the real sites; the app never sees your password and keeps only the sign-in cookie on this phone. " +
                         "Disconnect deletes it. Unofficial: it reads the same pages you see in the browser, which can change at any time.",
                     style = MaterialTheme.typography.bodySmall,
@@ -200,7 +200,7 @@ private fun ProviderCard(
                     val color = statusColor(item.status, dark)
                     Column {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(m.label, style = MaterialTheme.typography.bodyMedium)
+                            Text((m.group?.let { "$it · " } ?: "") + m.label, style = MaterialTheme.typography.bodyMedium)
                             Text(Format.percentText(m.percent) + " · " + item.status.word,
                                 style = MaterialTheme.typography.bodyMedium, color = color)
                         }

@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createFetcher } from "../src/fetcher.js";
+import { PROVIDERS } from "../src/providers.js";
+
+const claude = PROVIDERS[0];
+const reading = { status: 200, body: { org: { tier: "pro" }, usage: { five_hour: { utilization: 38 } } } };
+function mock(tabs, { ready = true, freshReady = true, freshUrl = claude.startUrl } = {}) {
+  const calls = { created: [], removed: [], reads: [], probes: [] };
+  const fresh = { id: 100, status: "loading", url: freshUrl, active: false };
+  const api = {
+    tabs: {
+      async query() { return tabs; },
+      async get(id) { return [...tabs, fresh].find(tab => tab.id === id); },
+      async create(options) { calls.created.push(options); return fresh; },
+      async remove(id) { calls.removed.push(id); },
+    },
+    scripting: {
+      async executeScript(options) {
+        if (options.args?.[0] === "claude") { calls.reads.push(options); return [{ result: reading }]; }
+        calls.probes.push(options);
+        return [{ result: { origin: claude.origin, ready: options.target.tabId === 100 ? freshReady : ready } }];
+      },
+    },
+  };
+  return { api, calls };
+}
+
+test("Claude refresh succeeds when its document is usable but the tab never finishes loading", async () => {
+  const { api, calls } = mock([{ id: 1, url: claude.usageUrl, status: "loading" }]);
+  assert.deepEqual(await createFetcher(api).fetch(claude), reading);
+  assert.equal(calls.reads[0].target.tabId, 1);
+  assert.equal(calls.reads[0].injectImmediately, true);
+  assert.deepEqual(calls.created, []);
+});
+
+test("Claude prefers the usage page over an older public artifact tab", async () => {
+  const { api, calls } = mock([
+    { id: 1, url: `${claude.origin}/artifact/public-example`, status: "loading" },
+    { id: 2, url: claude.usageUrl, status: "complete" },
+  ]);
+  assert.deepEqual(await createFetcher(api).fetch(claude), reading);
+  assert.equal(calls.reads[0].target.tabId, 2);
+});
+
+test("Claude skips frozen tabs and creates a temporary real usage page", async () => {
+  const { api, calls } = mock([{ id: 1, url: claude.usageUrl, status: "complete", frozen: true }]);
+  assert.deepEqual(await createFetcher(api).fetch(claude), reading);
+  assert.equal(calls.created[0].url, claude.usageUrl);
+  assert.equal(calls.created[0].active, false);
+  assert.equal(calls.reads[0].target.tabId, 100);
+  assert.deepEqual(calls.removed, [100]);
+});
+
+test("a stalled existing document does not block a new usage tab", async () => {
+  const { api, calls } = mock([{ id: 1, url: `${claude.origin}/new`, status: "loading" }], { ready: false });
+  assert.deepEqual(await createFetcher(api).fetch(claude), reading);
+  assert.equal(calls.reads[0].target.tabId, 100);
+  assert.deepEqual(calls.removed, [100]);
+});
+
+test("the readiness probe will not accept a document from a different origin", async () => {
+  const { api, calls } = mock([{ id: 1, url: claude.usageUrl, status: "loading" }]);
+  api.scripting.executeScript = async options => {
+    if (options.args?.[0] === "claude") { calls.reads.push(options); return [{ result: reading }]; }
+    return [{ result: { origin: options.target.tabId === 1 ? "https://example.com" : claude.origin, ready: true } }];
+  };
+  assert.deepEqual(await createFetcher(api).fetch(claude), reading);
+  assert.equal(calls.reads[0].target.tabId, 100);
+});

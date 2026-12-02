@@ -1,7 +1,8 @@
 # AIUsage: notes for contributors and coding agents
 
 Android app and home-screen widget that show how much of your AI subscription limits you have used
-(Claude Code, ChatGPT Codex and Gemini: a short window and a weekly one each). A fourth service, DeepSeek
+(Claude Code, ChatGPT Codex, Gemini and Google Antigravity: a short window and a weekly one each; Antigravity has
+two pools). A fourth service, DeepSeek
 (account balance), is planned.
 
 ## How it gets the numbers
@@ -12,6 +13,12 @@ Android app and home-screen widget that show how much of your AI subscription li
   ChatGPT: `/api/auth/session` (gives an access token), then `/backend-api/wham/usage`.
   Gemini: the page `gemini.google.com/usage`; its text is split at the "Current usage" and "Weekly limit" headings
   (the weekly reset line is above its percent). `Parsers.parseReset` understands several wordings of the reset time.
+- Antigravity: the web app's Settings > Models & Usage page,
+  `antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models`. Two pools ("Gemini Models", "Claude and GPT
+  models"), each with "Weekly Limit Remaining" and "Five Hour Limit Remaining" (percent LEFT; stored as used) and
+  "...fully refresh in 2 hours, 2 minutes.". Meters carry `group` ("Gemini"/"Claude"); the widget shows each pool as a
+  row ("AG Gemini", "AG Claude"), so Antigravity takes two of the four rows. Do not use Antigravity's Google OAuth
+  client on the phone (accounts have reportedly been suspended for that).
 - **Do not use the OAuth tokens of the Claude Code or Codex command-line tools.** Anthropic's consumer terms forbid
   them outside their own apps, and refreshing such a token on a phone would log the computer's tool out (tokens rotate).
 - All of this is undocumented and can change at any time. If a service breaks, fix its parser in `Parsers.kt` first.
@@ -33,7 +40,30 @@ Android app and home-screen widget that show how much of your AI subscription li
 | `MainActivity.kt`, `LoginActivity.kt`, `Looks.kt` | The app screen, the sign-in WebView, shared UI |
 | `Diag.kt` | Small log of what happened (no passwords, cookie values or page contents except the Gemini usage text) |
 
-## Commands
+## Chrome extension (`chrome-extension/`)
+
+Manifest V3 with a module service worker and a plain HTML/CSS/JavaScript popup. No runtime dependencies or build step.
+Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; independent version in `manifest.json`.
+
+- `src/page-fetch.js` runs self-contained, isolated scripts on the real service tabs. Use Chrome's existing website
+  sessions, never CLI credentials. The ChatGPT website token must stay inside that script and must not be stored.
+- `src/fetcher.js` reuses service tabs or opens temporary inactive tabs; never navigate or close a user's existing tab.
+  Antigravity only reuses a tab already on Settings > Models, never a working session tab.
+- `src/parsers.js` and `src/pace.js` port the Android parsers and pace rules. Keep both platforms aligned on API changes.
+- `src/controller.js` owns local storage, refresh concurrency, 15-minute alarms and the badge; `src/background.js` wires events.
+- `src/ui.js`, `popup.css` and `popup.html` render the popup and expanded dashboard. Treat all provider text as untrusted.
+- `src/looks.js` ports all ten Android `WidgetStyle` looks. Store the selection in local `appearance.look`. Three service
+  cards fit the 580 px popup; with more (`.services.many`) the list scrolls; errors and look selection overlay it, and extra usage is in the dashboard.
+- Tab readiness means a usable DOM, not a fully loaded tab. Use `injectImmediately` for readiness probes and usage
+  reads; prefer the usage page and skip frozen tabs and public artifacts. Do not wait on stalled page subresources.
+- Disconnect erases extension readings and stops refresh; leave Chrome's website cookies alone. Failed refreshes retain
+  the original timestamp. Expired limits and old readings must not appear current. Sign-out clears old readings.
+- `npm ci && npm test` from `chrome-extension` runs parser, collection and DOM tests. `npm run package` creates a ZIP and
+  unpacked folder under `chrome-extension/build/`, excluding tests, preview fixtures, dependencies and scripts.
+- `npm run preview` serves `tests/preview.html` on port 8765 with explicitly labeled sample data only.
+- Extension-only changes do not need an Android version bump. For an extension release, bump manifest/package/lock versions.
+
+## Android commands
 | What | Command |
 |---|---|
 | Tests | `./gradlew :app:testDebugUnitTest` |

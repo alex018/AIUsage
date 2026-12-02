@@ -1,0 +1,173 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createController } from "../src/controller.js";
+import { createFetcher } from "../src/fetcher.js";
+import { PROVIDERS } from "../src/providers.js";
+import { LOOKS } from "../src/looks.js";
+
+const now = 1800000000000;
+const snapshot = { provider: "codex", plan: "Plus", fetchedAtMs: now - 1000, notes: [],
+  meters: [{ label: "5-hour", percent: 21, windowMs: 18000000, resetsAtMs: now + 3600000 }] };
+const connected = () => ({ enabled: true, generation: "original", snapshot: structuredClone(snapshot) });
+const validResponse = { status: 200, body: { rate_limit: { primary_window: { used_percent: 32, limit_window_seconds: 18000, reset_after_seconds: 3600 } } } };
+function mock(initial = {}) {
+  const stored = structuredClone(initial), calls = { tabs: [], badges: [], alarms: [] };
+  return { stored, calls, api: {
+    storage: { local: {
+      async get(keys) { return Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter(key => key in stored).map(key => [key, structuredClone(stored[key])])); },
+      async set(values) { Object.assign(stored, structuredClone(values)); },
+      async setAccessLevel(value) { calls.accessLevel = value; },
+    } },
+    action: { async setBadgeText(value) { calls.badges.push(value.text); }, async setBadgeBackgroundColor(value) { calls.color = value.color; }, async setTitle(value) { calls.title = value.title; } },
+    alarms: { async get() {}, async create(name, config) { calls.alarms.push({ name, ...config }); } },
+    tabs: { async create(value) { calls.tabs.push(value); return { id: 1, ...value }; } },
+    runtime: { getManifest() { return { version: "0.1.1" }; } },
+  } };
+}
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test("successful refresh persists normalized usage and a toolbar percentage", async () => {
+  const { api, stored, calls } = mock({ "provider:codex": connected() });
+  const controller = createController(api, async () => validResponse, () => now);
+  await controller.refresh();
+  assert.equal(stored["provider:codex"].snapshot.meters[0].percent, 32);
+  assert.equal(stored["provider:codex"].snapshot.fetchedAtMs, now);
+  assert.equal(stored["provider:codex"].refreshing, false);
+  assert.equal(calls.badges.at(-1), "32%");
+  assert.equal(stored["provider:codex"].error, null);
+});
+
+test("network failure retains last reading and its timestamp, and marks it saved", async () => {
+  const { api, stored, calls } = mock({ "provider:codex": connected() });
+  await createController(api, async () => ({ status: 0 }), () => now).refresh();
+  assert.deepEqual(stored["provider:codex"].snapshot, snapshot);
+  assert.match(stored["provider:codex"].error, /connection/);
+  assert.equal(calls.badges.at(-1), "!");
+});
+
+test("signed-out response clears old account usage without deleting Chrome cookies", async () => {
+  const { api, stored } = mock({ "provider:codex": connected() });
+  await createController(api, async () => ({ status: 401 }), () => now).refresh();
+  assert.equal(stored["provider:codex"].snapshot, null);
+  assert.equal(stored["provider:codex"].needsSignIn, true);
+});
+
+test("duplicate refresh requests share one fetch", async () => {
+  const { api } = mock({ "provider:codex": connected() });
+  const response = deferred(), started = deferred();
+  let calls = 0;
+  const controller = createController(api, async () => { calls++; started.resolve(); return response.promise; }, () => now);
+  const first = controller.refreshOne("codex"), second = controller.refreshOne("codex");
+  await started.promise;
+  response.resolve(validResponse);
+  await Promise.all([first, second]);
+  assert.equal(calls, 1);
+});
+
+test("Disconnect during refresh discards late results and erases usage", async () => {
+  const { api, stored } = mock({ "provider:codex": connected() });
+  const response = deferred(), started = deferred();
+  const controller = createController(api, async () => { started.resolve(); return response.promise; }, () => now);
+  const work = controller.refresh();
+  await started.promise;
+  await controller.handle({ type: "disconnect", id: "codex" });
+  response.resolve(validResponse);
+  await work;
+  assert.equal(stored["provider:codex"].enabled, false);
+  assert.equal(stored["provider:codex"].snapshot, undefined);
+});
+
+test("Connect opens the real usage page; only connected providers are fetched", async () => {
+  const { api, stored, calls } = mock();
+  const fetched = [];
+  const controller = createController(api, async provider => { fetched.push(provider.id); return validResponse; }, () => now);
+  await controller.handle({ type: "connect", id: "codex" });
+  assert.equal(stored["provider:codex"].enabled, true);
+  assert.equal(calls.tabs[0].url, "https://chatgpt.com/codex/settings/usage");
+  await controller.refresh();
+  assert.deepEqual(fetched, ["codex"]);
+  await assert.rejects(controller.handle({ type: "connect", id: "untrusted" }), /Unknown service/);
+});
+
+test("setup restores the 15 minute alarm and restricts storage to extension contexts", async () => {
+  const { api, calls } = mock();
+  await createController(api, async () => validResponse).setup();
+  assert.equal(calls.alarms[0].periodInMinutes, 15);
+  assert.deepEqual(calls.accessLevel, { accessLevel: "TRUSTED_CONTEXTS" });
+});
+
+test("appearance survives a new controller and disconnect without collecting usage", async () => {
+  const { api, stored } = mock({ "provider:codex": connected() });
+  let fetches = 0;
+  const controller = createController(api, async () => { fetches++; return validResponse; }, () => now);
+  assert.equal((await controller.handle({ type: "state" })).look, "big");
+  for (const look of LOOKS) {
+    await controller.handle({ type: "set-look", id: look.id });
+    const restarted = createController(api, async () => validResponse, () => now);
+    assert.equal((await restarted.handle({ type: "state" })).look, look.id);
+  }
+  await controller.handle({ type: "disconnect", id: "codex" });
+  assert.equal(stored.appearance.look, "one_number");
+  assert.equal(fetches, 0);
+  await assert.rejects(controller.handle({ type: "set-look", id: "untrusted" }), /Unknown appearance/);
+});
+
+test("scheduled refresh pauses after sign-out; explicit refresh can recover", async () => {
+  const { api, stored } = mock({ "provider:codex": { ...connected(), needsSignIn: true, snapshot: null } });
+  let fetches = 0;
+  const controller = createController(api, async () => { fetches++; return validResponse; }, () => now);
+  await controller.refresh(undefined, { automatic: true });
+  assert.equal(fetches, 0);
+  await controller.handle({ type: "refresh", id: "codex" });
+  assert.equal(fetches, 1);
+  assert.equal(stored["provider:codex"].needsSignIn, false);
+});
+
+test("unfamiliar responses become errors without replacing valid readings", async () => {
+  const { api, stored } = mock({ "provider:codex": connected() });
+  await createController(api, async () => ({ status: 200, body: { nonsense: true } }), () => now).refresh();
+  assert.match(stored["provider:codex"].error, /unfamiliar/);
+  assert.deepEqual(stored["provider:codex"].snapshot, snapshot);
+});
+
+function fetcherMock({ existing = false, active = false, redirected = false } = {}) {
+  const calls = { removed: [], created: [], scripts: [] };
+  const tab = { id: 1, status: "complete", active, url: redirected ? "https://accounts.google.com/signin" : PROVIDERS[1].startUrl };
+  const api = {
+    tabs: {
+      async query() { return existing ? [tab] : []; },
+      async create(options) { calls.created.push(options); return tab; },
+      async get() { return tab; },
+      async remove(id) { calls.removed.push(id); },
+    },
+    scripting: { async executeScript(options) { calls.scripts.push(options); return [{ result: validResponse }]; } },
+  };
+  return { api, calls };
+}
+test("fetcher reuses an existing tab without closing or navigating it", async () => {
+  const { api, calls } = fetcherMock({ existing: true });
+  await createFetcher(api).fetch(PROVIDERS[1]);
+  assert.deepEqual(calls.created, []);
+  assert.deepEqual(calls.removed, []);
+  assert.equal(calls.scripts[0].world, "ISOLATED");
+});
+test("fetcher closes only its own untouched background tab", async () => {
+  const { api, calls } = fetcherMock();
+  await createFetcher(api).fetch(PROVIDERS[1]);
+  assert.equal(calls.created[0].active, false);
+  assert.deepEqual(calls.removed, [1]);
+  const selected = fetcherMock({ active: true });
+  await createFetcher(selected.api).fetch(PROVIDERS[1]);
+  assert.deepEqual(selected.calls.removed, []);
+});
+test("fetcher recognizes login redirects and leaves the sign-in tab available", async () => {
+  const { api, calls } = fetcherMock({ redirected: true });
+  const result = await createFetcher(api).fetch(PROVIDERS[1]);
+  assert.equal(result.status, 401);
+  assert.deepEqual(calls.scripts, []);
+  assert.deepEqual(calls.removed, []);
+});

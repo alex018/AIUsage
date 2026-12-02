@@ -1,0 +1,134 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseAntigravity, parseClaude, parseCodex, parseGemini, parseReset, timestamp } from "../src/parsers.js";
+import { assess, paceStatus, worstMeter, duration } from "../src/pace.js";
+
+const now = new Date(2026, 10, 21, 12, 0).getTime();
+const hour = 3600000, day = 86400000;
+
+test("Claude handles current limits, plan, breakdown and scoped limits", () => {
+  const result = parseClaude({ org: { tier: "default_claude_pro" }, usage: {
+    limits: [{ kind: "session", percent: 38, resets_at: "2026-11-21T20:00:00Z" },
+      { kind: "weekly_all", utilization: "59.5" }, { kind: "weekly_opus", percent: 10, scope: "Opus" }],
+    seven_day_breakdown: { rows: [{ key: "claude_code", percent: 83 }] },
+  } }, now);
+  assert.equal(result.plan, "Pro");
+  assert.deepEqual(result.meters.map(m => m.percent), [38, 59.5, 10]);
+  assert.equal(result.meters[0].windowMs, 5 * hour);
+  assert.equal(result.meters[0].resetsAtMs, Date.parse("2026-11-21T20:00:00Z"));
+  assert.equal(result.meters[1].resetsAtMs, null);
+  assert.equal(result.meters[2].label, "Weekly Opus · Opus");
+  assert.match(result.notes[0], /83%/);
+});
+
+test("Claude legacy shape skips null and malformed values; free plans may have no meters", () => {
+  const result = parseClaude({ org: { capabilities: ["claude_max"] }, usage: {
+    five_hour: { utilization: 12 }, seven_day: { utilization: "40" },
+    seven_day_opus: null, seven_day_sonnet: { utilization: "NaN" },
+  } }, now);
+  assert.equal(result.plan, "Max");
+  assert.deepEqual(result.meters.map(m => m.percent), [12, 40]);
+  assert.deepEqual(parseClaude({ org: {}, usage: {} }, now).meters, []);
+  assert.throws(() => parseClaude({ usage: null }), /did not return usage/);
+});
+
+test("Codex handles snake case, absolute resets, review limits and credits", () => {
+  const result = parseCodex({ plan_type: "plus", rate_limit: {
+    primary_window: { used_percent: 21, limit_window_seconds: 18000, reset_at: 1800003600 },
+    secondary_window: { used_percent: 64.5, limit_window_seconds: 604800, reset_after_seconds: 86400 },
+  }, code_review_rate_limit: { primary_window: { used_percent: 8, limit_window_seconds: 604800 } },
+  credits: { has_credits: true, balance: "12.50" } }, now);
+  assert.equal(result.plan, "Plus");
+  assert.deepEqual(result.meters.map(m => m.label), ["5-hour", "Weekly", "Code review Weekly"]);
+  assert.equal(result.meters[0].resetsAtMs, 1800003600000);
+  assert.equal(result.meters[1].resetsAtMs, now + day);
+  assert.deepEqual(result.notes, ["Credits left: 12.50"]);
+});
+
+test("Codex camel case does not double-count aliases and keeps exact window duration", () => {
+  const limit = { primaryWindow: { usedPercent: "10", limitWindowSeconds: 9000, resetAfterSeconds: 600 } };
+  const result = parseCodex({ rateLimit: limit, rate_limit: limit, credits: { unlimited: true } }, now);
+  assert.equal(result.meters.length, 1);
+  assert.equal(result.meters[0].windowMs, 9000000);
+  assert.equal(result.meters[0].resetsAtMs, now + 600000);
+  assert.deepEqual(result.notes, ["Credits: unlimited"]);
+  assert.throws(() => parseCodex({ message: "signed out" }), /unfamiliar/);
+});
+
+test("Gemini parses the real page order: weekly reset precedes percentage", () => {
+  const result = parseGemini({ page: "Gemini\nUsage limits\nPLUS\nYour plan's limits\nCurrent usage\ninfo\n18% used\nResets at 11:19 PM\nWeekly limit\nResets Nov 24 at 12:19 PM\n3% used\nUpgrade" }, now);
+  assert.equal(result.plan, "Plus");
+  assert.deepEqual(result.meters.map(m => m.percent), [18, 3]);
+  assert.equal(result.meters[0].resetsAtMs, new Date(2026, 10, 21, 23, 19).getTime());
+  assert.equal(result.meters[1].resetsAtMs, new Date(2026, 10, 24, 12, 19).getTime());
+});
+
+test("Gemini handles remaining percentages, partial blocks and unknown reset text", () => {
+  const result = parseGemini({ cur: "Current limit\n72% remaining\nResets in 1 hr",
+    page: "Current usage\n72% remaining\nResets in 1 hr\nWeekly limit\n50% used\nResets whenever" }, now);
+  assert.deepEqual(result.meters.map(m => m.percent), [28, 50]);
+  assert.equal(result.meters[0].resetsAtMs, now + hour);
+  assert.equal(result.meters[1].resetsAtMs, null);
+  assert.deepEqual(result.notes, ["Weekly: Resets whenever"]);
+  assert.throws(() => parseGemini({ page: "Sign in to Gemini" }), /Could not find/);
+});
+
+test("English reset time variants preserve browser local timezone", () => {
+  assert.equal(parseReset("Resets in 3 hr 12 min", now), now + 192 * 60000);
+  assert.equal(parseReset("Resets in 2 days 5 hours", now), now + 2 * day + 5 * hour);
+  assert.equal(parseReset("Resets tomorrow at 6 AM", now), new Date(2026, 10, 22, 6).getTime());
+  assert.equal(parseReset("Resets Dec 3, 9:00 PM", now), new Date(2026, 11, 3, 21).getTime());
+  assert.equal(parseReset("Resets Tue 9:00 AM", now), new Date(2026, 10, 24, 9).getTime());
+  assert.equal(parseReset("Resets today at 18:30", now), new Date(2026, 10, 21, 18, 30).getTime());
+  assert.equal(parseReset("Resets soon", now), null);
+  assert.equal(parseReset("Resets Feb 31 at 9 AM", now), null);
+  assert.equal(parseReset("Resets at 19 PM", now), null);
+});
+
+test("timestamps accept seconds, milliseconds and ISO dates, rejecting missing times", () => {
+  assert.equal(timestamp(1800003600), 1800003600000);
+  assert.equal(timestamp("1800003600000"), 1800003600000);
+  assert.equal(timestamp("2026-11-21T12:00:00Z"), Date.parse("2026-11-21T12:00:00Z"));
+  for (const value of [null, undefined, "", "  ", "tomorrow", false]) assert.equal(timestamp(value), null);
+});
+
+test("pace matches Android thresholds and forecasts early exhaustion", () => {
+  assert.equal(paceStatus(38, 56), "good");
+  assert.equal(paceStatus(66, 55), "warn");
+  assert.equal(paceStatus(76, 90), "warn");
+  assert.equal(paceStatus(90, 99), "bad");
+  assert.equal(paceStatus(60, null), "warn");
+  assert.equal(paceStatus(85, null), "bad");
+  const slow = assess({ label: "5-hour", percent: 38, windowMs: 5 * hour, resetsAtMs: now + 130 * 60000 }, now);
+  assert.ok(Math.abs(slow.pace - 56.6667) < .01);
+  assert.equal(slow.resetIn, "2h 10m");
+  assert.equal(slow.runsOutIn, null);
+  const fast = assess({ label: "Weekly", percent: 70, windowMs: 7 * day, resetsAtMs: now + 6 * day }, now);
+  assert.equal(fast.status, "bad");
+  assert.equal(fast.runsOutIn, "10h 17m");
+  assert.equal(duration(3 * day + 4 * hour), "3d 4h");
+});
+
+test("expired readings never contribute a healthy status or toolbar badge", () => {
+  const meter = { percent: 10, windowMs: 5 * hour, resetsAtMs: now - 1 };
+  assert.equal(assess(meter, now).status, "unknown");
+  assert.equal(worstMeter([meter], now), null);
+});
+
+test("Antigravity reads both pools from Settings > Models and turns 'remaining' into 'used'", () => {
+  const page = ["Settings", "Models", "Models & Usage", "Your plan: Google AI Pro", "Gemini Models",
+    "Weekly Limit Remaining", "You have used some of your weekly limit, it will fully refresh in 6 days.", "93%",
+    "Five Hour Limit Remaining", "You have used some of your 5-hour limit, it will fully refresh in 2 hours, 2 minutes.", "94%",
+    "Claude and GPT models",
+    "Weekly Limit Remaining", "You have used some of your weekly limit, it will fully refresh in 6 days, 23 hours.", "97%",
+    "Five Hour Limit Remaining", "You have used some of your 5-hour limit, it will fully refresh in 4 hours, 47 minutes.", "94%"].join("\n");
+  const s = parseAntigravity({ page }, 0);
+  assert.equal(s.plan, "AI Pro");
+  assert.deepEqual(s.meters.map(m => [m.group, m.label, m.percent, m.resetsAtMs, m.windowMs]), [
+    ["Gemini", "Weekly", 7, 6 * 86400000, 604800000],
+    ["Gemini", "5-hour", 6, 122 * 60000, 18000000],
+    ["Claude", "Weekly", 3, (6 * 24 + 23) * 3600000, 604800000],
+    ["Claude", "5-hour", 6, 287 * 60000, 18000000],
+  ]);
+  assert.throws(() => parseAntigravity({ page: "Welcome to Antigravity\nSign in" }, 0), /Antigravity usage limits/);
+});

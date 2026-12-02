@@ -7,6 +7,14 @@ object WidgetModel {
     private val SHORT = mapOf(Provider.CLAUDE to "Claude", Provider.CODEX to "Codex", Provider.GEMINI to "Gemini")
 
     /** [only]: show just these services (empty = all). The looks have room for two. */
+    /** The rows a service shows in the made-up previews. */
+    fun demoNames(p: Provider): List<String> = when (p) {
+        Provider.CLAUDE -> listOf("Claude")
+        Provider.CODEX -> listOf("Codex")
+        Provider.GEMINI -> listOf("Gemini")
+        Provider.ANTIGRAVITY -> listOf("AG Gemini", "AG Claude")
+    }
+
     fun build(context: Context, now: Long, only: List<Provider> = emptyList()): WidgetData {
         val rows = mutableListOf<Row>()
         var oldest: Long? = null
@@ -19,8 +27,16 @@ object WidgetModel {
             if (Store.error(context, p) != null) anyError = true
             val snap = Store.snapshot(context, p) ?: continue
             oldest = minOf(oldest ?: snap.fetchedAtMs, snap.fetchedAtMs)
-            val name = SHORT[p] ?: p.title
-            rows += Row(name, Pace.mainMeters(snap.meters).map { Pace.item(name, it, now) })
+            if (p == Provider.ANTIGRAVITY) {
+                // One row per pool: "AG Gemini" and "AG Claude" (Claude and GPT models).
+                snap.meters.groupBy { it.group ?: "" }.forEach { (group, meters) ->
+                    val name = if (group.isEmpty()) "Antigravity" else "AG $group"
+                    rows += Row(name, Pace.mainMeters(meters).map { Pace.item(name, it, now) })
+                }
+            } else {
+                val name = SHORT[p] ?: p.title
+                rows += Row(name, Pace.mainMeters(snap.meters).map { Pace.item(name, it, now) })
+            }
         }
         while (rows.size > WidgetStyle.MAX_SERVICES) rows.removeAt(rows.size - 1)
         val requested = Store.refreshRequestedAt(context)
@@ -59,6 +75,8 @@ object WidgetModel {
             row("Codex", Meter("5-hour", 12.0, now + 45 * min), Meter("Weekly", 86.0, now + 5 * day + 2 * 60 * min)),
             row("Gemini", Meter("5-hour", 24.0, now + 185 * min), Meter("Weekly", 41.0, now + 4 * day + 6 * 60 * min)),
             row("DeepSeek", Meter("5-hour", 55.0, now + 90 * min), Meter("Weekly", 30.0, now + 2 * day + 3 * 60 * min)),
+            row("AG Gemini", Meter("5-hour", 6.0, now + 122 * min), Meter("Weekly", 7.0, now + 6 * day)),
+            row("AG Claude", Meter("5-hour", 6.0, now + 287 * min), Meter("Weekly", 3.0, now + 6 * day + 23 * 60 * min)),
         )
         val rows = if (names.isEmpty()) all.take(count) else all.filter { it.service in names }.ifEmpty { all.take(count) }
         return WidgetData(rows = rows, header = "Updated 3 min ago")

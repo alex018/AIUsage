@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readUsageInPage } from "../src/page-fetch.js";
+
+async function inPage(origin, fetch, run) {
+  const original = { location: globalThis.location, fetch: globalThis.fetch };
+  globalThis.location = new URL(origin);
+  globalThis.fetch = fetch;
+  try { return await run(); }
+  finally {
+    globalThis.fetch = original.fetch;
+    if (original.location === undefined) delete globalThis.location;
+    else globalThis.location = original.location;
+  }
+}
+
+test("Codex uses the website token inside the tab and returns only usage", async () => {
+  const calls = [], token = "test-website-token";
+  const result = await inPage("https://chatgpt.com/", async (path, options) => {
+    calls.push({ path, options });
+    return Response.json(path === "/api/auth/session" ? { accessToken: token, account: { id: "test-account" } }
+      : { rate_limit: { primary_window: { used_percent: 42 } } });
+  }, () => readUsageInPage("codex"));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.rate_limit.primary_window.used_percent, 42);
+  assert.equal(calls[1].options.headers.Authorization, `Bearer ${token}`);
+  assert.equal(calls[1].options.headers["ChatGPT-Account-Id"], "test-account");
+  assert.equal(calls[1].options.credentials, "include");
+  assert.ok(!JSON.stringify(result).includes(token));
+  assert.ok(!JSON.stringify(result).includes("test-account"));
+});
+
+test("Codex fallback is attempted only for a missing endpoint", async () => {
+  for (const status of [404, 403, 429]) {
+    const calls = [];
+    await inPage("https://chatgpt.com/", async path => {
+      calls.push(path);
+      if (path === "/api/auth/session") return Response.json({ accessToken: "test-token" });
+      if (path === "/backend-api/wham/usage") return new Response("", { status });
+      return Response.json({ rate_limit: null });
+    }, () => readUsageInPage("codex"));
+    assert.equal(calls.includes("/backend-api/codex/usage"), status === 404);
+  }
+});
+
+test("Cloudflare HTML cannot be mistaken for a successful API response", async () => {
+  const result = await inPage("https://chatgpt.com/", async () => new Response("<h1>Just a moment...</h1>", {
+    headers: { "content-type": "text/html" },
+  }), () => readUsageInPage("codex"));
+  assert.deepEqual(result, { status: 403 });
+});
+
+test("a missing website session becomes signed out without calling usage", async () => {
+  let calls = 0;
+  const result = await inPage("https://chatgpt.com/", async () => { calls++; return Response.json({}); }, () => readUsageInPage("codex"));
+  assert.deepEqual(result, { status: 401 });
+  assert.equal(calls, 1);
+});
+
+test("Claude chooses a chat-capable organization and omits account details", async () => {
+  const calls = [];
+  const result = await inPage("https://claude.ai/", async path => {
+    calls.push(path);
+    return Response.json(path === "/api/organizations"
+      ? [{ uuid: "other", capabilities: ["api"] }, { uuid: "test-org", name: "Private account", capabilities: ["chat", "claude_pro"], rate_limit_tier: "pro" }]
+      : { five_hour: { utilization: 38 } });
+  }, () => readUsageInPage("claude"));
+  assert.equal(calls[1], "/api/organizations/test-org/usage");
+  assert.deepEqual(result.body.org, { capabilities: ["chat", "claude_pro"], tier: "pro" });
+  assert.ok(!JSON.stringify(result).includes("Private account"));
+});
+
+test("injected reader refuses to fetch on a different origin", async () => {
+  const result = await inPage("https://example.com/", () => { throw new Error("must not fetch"); }, () => readUsageInPage("claude"));
+  assert.deepEqual(result, { status: 401 });
+});
