@@ -27,13 +27,14 @@ class AntigravityTest {
         val s = Parsers.antigravity(JSONObject().put("page", page).toString(), now, zone)
         assertEquals("AI Pro", s.plan)
         assertEquals(listOf("Gemini", "Gemini", "Claude", "Claude"), s.meters.map { it.group })
-        assertEquals(listOf("Weekly", "5-hour", "Weekly", "5-hour"), s.meters.map { it.label })
+        // 5-hour first in each pool, like the other services
+        assertEquals(listOf("5-hour", "Weekly", "5-hour", "Weekly"), s.meters.map { it.label })
         // the page shows what is left; we keep what is used
-        assertEquals(listOf(7.0, 6.0, 3.0, 6.0), s.meters.map { it.percent })
-        assertEquals(now + 6 * 24 * 60 * min, s.meters[0].resetsAtMs)
-        assertEquals(now + 122 * min, s.meters[1].resetsAtMs)
-        assertEquals(now + (6 * 24 * 60 + 23 * 60) * min, s.meters[2].resetsAtMs)
-        assertEquals(now + 287 * min, s.meters[3].resetsAtMs)
+        assertEquals(listOf(6.0, 7.0, 6.0, 3.0), s.meters.map { it.percent })
+        assertEquals(now + 122 * min, s.meters[0].resetsAtMs)
+        assertEquals(now + 6 * 24 * 60 * min, s.meters[1].resetsAtMs)
+        assertEquals(now + 287 * min, s.meters[2].resetsAtMs)
+        assertEquals(now + (6 * 24 * 60 + 23 * 60) * min, s.meters[3].resetsAtMs)
     }
 
     @Test fun meterGroupSurvivesStorage() {
@@ -41,8 +42,9 @@ class AntigravityTest {
         assertEquals("Gemini", Snapshot.fromJson(s.toJson())!!.meters.single().group)
     }
 
-    @Test fun antigravityFillsTwoRows() {
-        assertEquals(listOf(Provider.ANTIGRAVITY, Provider.CLAUDE, Provider.CODEX),
-            Provider.fitting(listOf(Provider.ANTIGRAVITY, Provider.CLAUDE, Provider.CODEX, Provider.GEMINI)))
+    @Test fun allFourServicesFitInFiveRows() {
+        val all = listOf(Provider.CLAUDE, Provider.CODEX, Provider.GEMINI, Provider.ANTIGRAVITY)
+        assertEquals(all, Provider.fitting(all))
+        assertEquals(5, all.sumOf { it.rows })
     }
 }

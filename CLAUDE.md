@@ -17,7 +17,7 @@ two pools). A fourth service, DeepSeek
   `antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models`. Two pools ("Gemini Models", "Claude and GPT
   models"), each with "Weekly Limit Remaining" and "Five Hour Limit Remaining" (percent LEFT; stored as used) and
   "...fully refresh in 2 hours, 2 minutes.". Meters carry `group` ("Gemini"/"Claude"); the widget shows each pool as a
-  row ("AG Gemini", "AG Claude"), so Antigravity takes two of the four rows. Do not use Antigravity's Google OAuth
+  row ("AG Gemini", "AG Claude"), so Antigravity takes two of the widget's five rows (`WidgetStyle.MAX_SERVICES`). Do not use Antigravity's Google OAuth
   client on the phone (accounts have reportedly been suspended for that).
 - **Do not use the OAuth tokens of the Claude Code or Codex command-line tools.** Anthropic's consumer terms forbid
   them outside their own apps, and refreshing such a token on a phone would log the computer's tool out (tokens rotate).
@@ -81,10 +81,10 @@ bottom of its screen.
 ## Gotchas
 - A widget layout (RemoteViews) may only use allowed view classes. A plain `<View>` makes the whole widget show
   "Can't load widget". Use `ImageView`, `FrameLayout`, `TextView`, etc.
-- Every look handles 1 to 4 services (`WidgetStyle.refH(n)`; three and four use tighter layouts). Debug builds can
+- Every look handles 1 to 5 rows (`WidgetStyle.refH(n)`; three or more use tighter layouts, five the tightest). Debug builds can
   draw all looks into one picture:
-  `adb shell am start -n app.aiusage.debug/app.aiusage.GalleryActivity --ei n 4` (add `--ei more 90` for a taller widget), then
-  `adb exec-out run-as app.aiusage.debug cat files/gallery_4.png > gallery.png`.
+  `adb shell am start -n app.aiusage.debug/app.aiusage.GalleryActivity --ei n 5 --es names Claude,Codex,Gemini,AG_Gemini,AG_Claude`
+  (add `--ei more 90` for a taller widget), then `adb exec-out run-as app.aiusage.debug cat files/gallery_5.png > gallery.png`.
 - Debug builds can draw made-up numbers on the widget:
   `adb shell am broadcast -n app.aiusage.debug/app.aiusage.UsageWidget -a app.aiusage.DEMO --ez on true --ei n 4`
   (`--ez on false` to stop).

@@ -290,7 +290,9 @@ object Parsers {
         }
         val plan = lines.firstOrNull { it.startsWith("Your plan:", ignoreCase = true) }
             ?.substringAfter(':')?.trim()?.removePrefix("Google ")?.takeIf { it.isNotBlank() }
-        return Snapshot("antigravity", plan, meters, emptyList(), nowMs)
+        val groups = meters.map { it.group }.distinct()
+        val ordered = meters.sortedWith(compareBy({ groups.indexOf(it.group) }, { if (it.label == "Weekly") 1 else 0 }))
+        return Snapshot("antigravity", plan, ordered, emptyList(), nowMs)
     }
 
     /** "five hour" -> "5" */

@@ -14,7 +14,7 @@ import java.io.File
 class GalleryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val n = intent.getIntExtra("n", 3).coerceIn(1, 4)
+        val n = intent.getIntExtra("n", 3).coerceIn(1, WidgetStyle.MAX_SERVICES)
         val dark = intent.getBooleanExtra("dark", true)
         val more = intent.getIntExtra("more", 0).toFloat() // extra height (dp), like a widget taller than it needs
         val density = 1.5f
