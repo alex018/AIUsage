@@ -15,21 +15,22 @@ import android.graphics.Typeface
  */
 enum class WidgetStyle(val title: String, val refW: Float, private val heights: (Int) -> Float) {
     BIG("Big numbers", 360f, { n -> if (n <= 2) 34f + 102f * n else 34f + 72f * n }),
-    RINGS("Rings", 360f, { n -> if (n <= 2) 174f else 248f }),
+    RINGS("Rings", 360f, { n -> if (n <= 2) 174f else if (n <= 4) 248f else 264f }),
     TRAFFIC("Traffic lights", 360f, { _ -> 212f }),
     BATTERIES("Batteries (shows what is left)", 360f, { n -> if (n <= 2) 44f + 98f * n else 44f + 52f * n }),
-    ONE_LINE("One line", 360f, { _ -> 146f }),
+    ONE_LINE("One line", 360f, { n -> if (n <= 4) 146f else 252f }),
     COUNTDOWN("Countdown", 360f, { n -> if (n <= 2) 150f + 124f * (n - 1) else 30f + 62f * n }),
-    TILES("Colour tiles", 360f, { n -> if (n <= 2) 210f else if (n == 3) 186f else 258f }),
-    GAUGES("Gauges", 360f, { n -> if (n <= 2) 34f + 92f * n - 6f else 244f }),
+    TILES("Colour tiles", 360f, { n -> if (n <= 2) 210f else if (n == 3) 186f else 42f + 108f * ((n + 1) / 2) }),
+    GAUGES("Gauges", 360f, { n -> if (n <= 2) 34f + 92f * n - 6f else 40f + 104f * ((n + 1) / 2) }),
     COLUMNS("Columns", 360f, { _ -> 214f }),
     ONE_NUMBER("One number (small)", 210f, { _ -> 188f });
 
     /** Height of the design for [n] services (1 to 4). */
-    fun refH(n: Int): Float = heights(n.coerceIn(1, 4))
+    fun refH(n: Int): Float = heights(n.coerceIn(1, MAX_SERVICES))
 
     companion object {
-        const val MAX_SERVICES = 4
+        /** Rows a widget can show. Antigravity fills two (one per pool). */
+        const val MAX_SERVICES = 5
         fun byName(name: String?) = entries.firstOrNull { it.name == name } ?: BIG
     }
 }
@@ -323,7 +324,7 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
             // Three or four services: one column each, the two rings stacked.
             rows.forEachIndexed { i, row ->
                 val cx = xc(i, n)
-                p.text(row.service, cx, 30f, 14f, pal.text, bold = true, align = Paint.Align.CENTER)
+                p.text(row.service, cx, 30f, if (n >= 5) 12f else 14f, pal.text, bold = true, align = Paint.Align.CENTER)
                 row.items.take(2).forEachIndexed { j, it ->
                     val cy = 74f + j * 104f
                     val c = col(it)
@@ -336,10 +337,16 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
                         p.dottedLine(cx + ca * 16f, cy + sa * 16f, cx + ca * 29f, cy + sa * 29f, pal.text)
                     }
                     p.text(Math.round(it.used).toString(), cx, cy - 8f, 15f, pal.text, bold = true, align = Paint.Align.CENTER)
-                    p.text(it.label + (it.resetIn?.let { r -> " · $r" } ?: ""), cx, cy + 30f, 11f, pal.dim, align = Paint.Align.CENTER)
-                    p.text(it.status.word, cx, cy + 43f, 12f, c, bold = true, align = Paint.Align.CENTER)
+                    if (n >= 5) {
+                        // Five narrow columns: reset time on its own line.
+                        p.text(it.label, cx, cy + 30f, 10f, pal.dim, align = Paint.Align.CENTER)
+                        it.resetIn?.let { r -> p.text(r, cx, cy + 56f, 10f, pal.dim, align = Paint.Align.CENTER) }
+                    } else {
+                        p.text(it.label + (it.resetIn?.let { r -> " · $r" } ?: ""), cx, cy + 30f, 11f, pal.dim, align = Paint.Align.CENTER)
+                    }
+                    p.text(it.status.word, cx, cy + 43f, if (n >= 5) 11f else 12f, c, bold = true, align = Paint.Align.CENTER)
                 }
-                if (i < n - 1) p.line(w * (i + 1) / n, 36f, w * (i + 1) / n, 234f, pal.track)
+                if (i < n - 1) p.line(w * (i + 1) / n, 36f, w * (i + 1) / n, if (n >= 5) 250f else 234f, pal.track)
             }
         }
     }
@@ -348,26 +355,28 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
     fun traffic(rows: List<Row>) {
         val n = rows.size
         val dense = n >= 3
-        val r = if (dense) 29f else 35f
+        val narrow = n >= 5
+        val r = if (narrow) 25f else if (dense) 29f else 35f
         rows.forEachIndexed { i, row ->
             val it = Pace.tightest(row.items) ?: return@forEachIndexed
             val cx = if (n <= 2) gc(i, n) else xc(i, n)
             val c = col(it)
             val cy = if (dense) 84f else 90f
-            p.text(row.service, cx, 30f, if (dense) 14f else 15f, pal.text, bold = true, align = Paint.Align.CENTER)
+            p.text(row.service, cx, 30f, if (narrow) 12f else if (dense) 14f else 15f, pal.text, bold = true, align = Paint.Align.CENTER)
             p.circle(cx, cy, r, c)
-            p.text(pct(it.used), cx, cy - (if (dense) 12f else 14f), if (dense) 20f else 24f, 0xFF1A1300.toInt(), bold = true, align = Paint.Align.CENTER)
+            p.text(pct(it.used), cx, cy - (if (narrow) 10f else if (dense) 12f else 14f), if (narrow) 17f else if (dense) 20f else 24f, 0xFF1A1300.toInt(), bold = true, align = Paint.Align.CENTER)
             val wordTop = if (dense) 120f else 132f
-            p.text(it.status.word, cx, wordTop, if (dense) 15f else 17f, c, bold = true, align = Paint.Align.CENTER)
+            p.text(it.status.word, cx, wordTop, if (narrow) 13f else if (dense) 15f else 17f, c, bold = true, align = Paint.Align.CENTER)
             val you = when {
                 it.pace == null -> "You ${pct(it.used)}"
+                narrow -> "pace ${pct(it.pace)}"
                 dense -> "${pct(it.used)} · pace ${pct(it.pace)}"
                 else -> "You ${pct(it.used)} · even pace ${pct(it.pace)}"
             }
             p.text(you, cx, wordTop + (if (dense) 21f else 24f), if (dense) 11f else 12f, pal.text, bold = true, align = Paint.Align.CENTER)
-            p.text(it.label + (it.resetIn?.let { r2 -> if (dense) " · $r2" else " · resets in $r2" } ?: ""), cx,
-                wordTop + (if (dense) 37f else 40f), 11f, pal.dim, align = Paint.Align.CENTER)
-            it.runsOutIn?.let { r2 -> p.text(if (dense) "Out in ~$r2" else "Runs out in ~$r2", cx, wordTop + (if (dense) 51f else 55f), 11f, pal.dim, align = Paint.Align.CENTER) }
+            p.text((if (narrow) short(it.label) else it.label) + (it.resetIn?.let { r2 -> if (dense) " · $r2" else " · resets in $r2" } ?: ""), cx,
+                wordTop + (if (dense) 37f else 40f), if (narrow) 10f else 11f, pal.dim, align = Paint.Align.CENTER)
+            it.runsOutIn?.let { r2 -> p.text(if (narrow) "Out ~$r2" else if (dense) "Out in ~$r2" else "Runs out in ~$r2", cx, wordTop + (if (dense) 51f else 55f), if (narrow) 10f else 11f, pal.dim, align = Paint.Align.CENTER) }
             if (i < n - 1) p.line(w * (i + 1) / n, 36f, w * (i + 1) / n, 190f, pal.track)
         }
     }
@@ -439,21 +448,27 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
                 if (n == 2 && i == 0) p.line(w / 2, 36f, w / 2, 140f, pal.track)
             }
         } else {
-            val cw = w / n
-            rows.forEachIndexed { i, row ->
-                val gx = cw * i + 8f
-                val bw = (cw - 16f - 6f) / 2
-                p.text(row.service, gx, 30f, 13f, pal.text, bold = true)
-                row.items.take(2).forEachIndexed { j, it ->
-                    val x = gx + j * (bw + 6f)
-                    val c = col(it)
-                    p.text(pct(it.used), x, 48f, if (n == 4) 17f else 19f, c, bold = true)
-                    p.bar(x, 78f, bw, 5f, it.used, it.pace, c)
-                    p.text(short(it.label), x, 90f, 11f, pal.dim)
-                    p.text(it.resetIn ?: "", x, 118f, if (n == 4) 10f else 11f, pal.text)
+            // Up to four side by side; five go on two lines of three and two.
+            val perBand = if (n <= 4) n else 3
+            rows.chunked(perBand).forEachIndexed { b, band ->
+                val dy = b * 106f
+                val cw = w / perBand
+                band.forEachIndexed { i, row ->
+                    val gx = cw * i + 8f
+                    val bw = (cw - 16f - 6f) / 2
+                    p.text(row.service, gx, 30f + dy, 13f, pal.text, bold = true)
+                    row.items.take(2).forEachIndexed { j, it ->
+                        val x = gx + j * (bw + 6f)
+                        val c = col(it)
+                        p.text(pct(it.used), x, 48f + dy, if (perBand == 4) 17f else 19f, c, bold = true)
+                        p.bar(x, 78f + dy, bw, 5f, it.used, it.pace, c)
+                        p.text(short(it.label), x, 90f + dy, 11f, pal.dim)
+                        p.text(it.resetIn ?: "", x, 118f + dy, if (perBand == 4) 10f else 11f, pal.text)
+                    }
+                    Pace.tightest(row.items)?.let { t -> p.text(t.status.word, gx, 104f + dy, 11f, col(t), bold = true) }
+                    if (i < perBand - 1) p.line(cw * (i + 1), 36f + dy, cw * (i + 1), 134f + dy, pal.track)
                 }
-                Pace.tightest(row.items)?.let { t -> p.text(t.status.word, gx, 104f, 11f, col(t), bold = true) }
-                if (i < n - 1) p.line(cw * (i + 1), 36f, cw * (i + 1), 134f, pal.track)
+                if (b > 0) p.line(16f, 30f + dy - 8f, w - 16f, 30f + dy - 8f, pal.track)
             }
         }
     }
@@ -548,13 +563,14 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
             }
             else -> {
                 val tw = (w - 36f - 8f) / 2
-                rows.take(4).forEachIndexed { i, row ->
+                val lines = (n + 1) / 2
+                rows.forEachIndexed { i, row ->
                     val it = Pace.tightest(row.items) ?: return@forEachIndexed
                     val x = 18f + (i % 2) * (tw + 8f)
-                    val tileY = 32f + (i / 2) * (108f + extra / 2)
-                    val y = tileY + extra / 4
+                    val tileY = 32f + (i / 2) * (108f + extra / lines)
+                    val y = tileY + extra / lines / 2
                     val ink = inkOf(it.status)
-                    p.rrect(x, tileY, x + tw, tileY + 100f + extra / 2, 16f, fillOf(it.status))
+                    p.rrect(x, tileY, x + tw, tileY + 100f + extra / lines, 16f, fillOf(it.status))
                     p.text(row.service, x + 12f, y + 8f, 13f, ink, bold = true)
                     p.text(pct(it.used), x + 12f, y + 24f, 30f, ink, bold = true)
                     p.text(it.label, x + tw - 12f, y + 30f, 11f, ink, align = Paint.Align.RIGHT)
@@ -602,8 +618,9 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
             }
         } else {
             // Three or four services: a 2 x 2 grid, a service in each cell with its two small gauges.
-            val cell = 104f + extra / 2
-            rows.take(4).forEachIndexed { k, row ->
+            val lines = (n + 1) / 2
+            val cell = 104f + extra / lines
+            rows.forEachIndexed { k, row ->
                 val x0 = (k % 2) * 180f
                 val y0 = 30f + (k / 2) * cell + (cell - 104f) / 2
                 p.text(row.service, x0 + 90f, y0, 13f, pal.text, bold = true, align = Paint.Align.CENTER)
@@ -617,7 +634,7 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
                     it.resetIn?.let { r -> p.text(r, cx, cy + 29f, 10f, pal.dim, align = Paint.Align.CENTER) }
                 }
             }
-            if (n >= 3) p.line(w / 2, 40f, w / 2, 30f + 2 * cell - 6f, pal.track)
+            if (n >= 3) p.line(w / 2, 40f, w / 2, 30f + lines * cell - 6f, pal.track)
         }
     }
 
@@ -652,7 +669,7 @@ private class Designs(val p: Painter, val pal: Pal, val w: Float, val extra: Flo
             // Three or four services: one column each, for the limit that worries most.
             rows.forEachIndexed { i, row ->
                 val it = Pace.tightest(row.items) ?: return@forEachIndexed
-                column(xc(i, n), if (n == 3) 44f else 40f, it, row.service)
+                column(xc(i, n), if (n == 3) 44f else if (n == 4) 40f else 34f, it, row.service)
             }
         }
     }

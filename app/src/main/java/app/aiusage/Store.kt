@@ -53,7 +53,7 @@ object Store {
     fun demoCount(c: Context): Int = prefs(c).getInt("demoCount", 2)
 
     fun setDemoCount(c: Context, n: Int) {
-        prefs(c).edit().putInt("demoCount", n.coerceIn(1, 4)).apply()
+        prefs(c).edit().putInt("demoCount", n.coerceIn(1, WidgetStyle.MAX_SERVICES)).apply()
     }
 
     fun setDemo(c: Context, on: Boolean) {

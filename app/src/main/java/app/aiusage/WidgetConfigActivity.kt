@@ -4,6 +4,7 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,7 +73,7 @@ class WidgetConfigActivity : ComponentActivity() {
                             Text("Previews use sample numbers until you connect an account.", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("Show on this widget (up to four rows; Antigravity takes two)", style = MaterialTheme.typography.titleSmall)
+                        Text("Show on this widget (saved as you tap; Antigravity takes two of the five rows)", style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Provider.ALL.forEach { p ->
                                 FilterChip(
@@ -81,9 +82,11 @@ class WidgetConfigActivity : ComponentActivity() {
                                         if (p in chosen) { if (chosen.size > 1) chosen.remove(p) }
                                         else {
                                             chosen.add(p)
-                                            // Antigravity fills two rows; drop the oldest choices until it all fits in four.
+                                            // Antigravity fills two rows; drop the oldest choices until it all fits.
                                             while (chosen.sumOf { it.rows } > WidgetStyle.MAX_SERVICES) chosen.removeAt(0)
                                         }
+                                        // Save straight away: the widget changes even if no look is tapped afterwards.
+                                        saveServices(chosen.toList())
                                     },
                                     label = { Text(p.title) },
                                 )
@@ -96,6 +99,13 @@ class WidgetConfigActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun saveServices(services: List<Provider>) {
+        Store.setServices(this, widgetId, services)
+        UsageWidget.update(this, widgetId)
+        setResult(Activity.RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
+        Toast.makeText(this, "Saved. Your widget now shows " + services.joinToString(", ") { it.title.substringAfter("ChatGPT ") }, Toast.LENGTH_SHORT).show()
     }
 
     private fun choose(style: WidgetStyle, services: List<Provider>) {
