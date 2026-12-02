@@ -98,6 +98,37 @@ enum class Provider(
             })()
         """.trimIndent(),
         parse = Parsers::gemini,
+    ),
+    ANTIGRAVITY(
+        id = "antigravity",
+        title = "Antigravity",
+        loginUrl = "https://antigravity.google.com/",
+        host = "antigravity.google.com",
+        cookieUrl = "https://antigravity.google.com",
+        cookieName = "__Secure-1PSID",
+        // Settings > Models & Usage of the web app. It shows two pools ("Gemini Models", "Claude and GPT models"),
+        // each with a weekly and a five-hour "Limit Remaining".
+        startUrl = "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models",
+        script = """
+            (async function(){
+              var clicked = false;
+              for (var i = 0; i < 50; i++) {
+                var page = document.body ? document.body.innerText : '';
+                if (/limit remaining/i.test(page) && /\d+\s*%/.test(page)) return {status:200, body:JSON.stringify({page:page.slice(0, 6000)})};
+                if (location.host.indexOf('accounts.google.com') >= 0) return {status:401, body:''};
+                if (i > 10 && /welcome to antigravity/i.test(page) && !/settings/i.test(page)) return {status:401, body:''};
+                // If the settings panel opened on another screen, open "Models".
+                if (!clicked && i > 6) {
+                  var items = Array.prototype.slice.call(document.querySelectorAll('button, a, [role=tab], [role=button], li, div'));
+                  var models = items.find(function(e){ return e.innerText && e.innerText.trim() === 'Models'; });
+                  if (models) { models.click(); clicked = true; }
+                }
+                await new Promise(function(r){ setTimeout(r, 500); });
+              }
+              return {status:404, body:''};
+            })()
+        """.trimIndent(),
+        parse = Parsers::antigravity,
     );
 
     fun signedIn(): Boolean =
@@ -110,6 +141,8 @@ enum class Provider(
         Diag.log("fetch ${id}: status ${r.status}, ${r.body.length} bytes")
         // Gemini's page wording is not documented: keep a short copy of the numbers' text to fix the parser if needed.
         if (this == GEMINI && r.status == 200) Diag.log("gemini text: " + r.body.replace("\\n", " | ").take(500))
+        if (this == ANTIGRAVITY && r.status == 200) Diag.log("antigravity text: " + r.body.replace("\\n", " | ")
+            .substringAfter("Gemini Models", r.body).take(700))
         return when {
             r.status == 401 -> throw NotSignedIn()
             r.status != 200 -> throw FetchFailed(
@@ -129,8 +162,17 @@ enum class Provider(
         cm.flush()
     }
 
+    /** How many widget rows this service fills (Antigravity has two pools). */
+    val rows: Int get() = if (this == ANTIGRAVITY) 2 else 1
+
     companion object {
         val ALL = entries.toList()
+
+        /** Keep services, in order, while they fit in the widget's four rows. */
+        fun fitting(list: List<Provider>): List<Provider> {
+            var used = 0
+            return list.filter { p -> (used + p.rows <= WidgetStyle.MAX_SERVICES).also { if (it) used += p.rows } }
+        }
         fun byId(id: String?) = ALL.firstOrNull { it.id == id }
     }
 }

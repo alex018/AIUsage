@@ -254,6 +254,50 @@ object Parsers {
         return LocalDateTime.of(date, time).atZone(zone).toInstant().toEpochMilli()
     }
 
+    // ---- Antigravity -----------------------------------------------------------------------
+
+    /**
+     * [text] is `{"page": "<text of antigravity.google.com Settings > Models & Usage>"}`. The page (seen December 2026):
+     *   Your plan: Google AI Pro / ... / Gemini Models / Weekly Limit Remaining /
+     *   You have used some of your weekly limit, it will fully refresh in 6 days. / 93% /
+     *   Five Hour Limit Remaining / ... it will fully refresh in 2 hours, 2 minutes. / 94% /
+     *   Claude and GPT models / Weekly Limit Remaining / ... / 97% / Five Hour Limit Remaining / ... / 94%
+     * The page shows what is LEFT; meters store what is USED. Each pool becomes its own group.
+     */
+    fun antigravity(text: String, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Snapshot {
+        val lines = JSONObject(text).optString("page").lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val meters = mutableListOf<Meter>()
+        var group: String? = null
+        var i = 0
+        while (i < lines.size) {
+            val l = lines[i].lowercase()
+            when {
+                l.startsWith("gemini models") -> group = "Gemini"
+                l.startsWith("claude and gpt") || l.startsWith("claude & gpt") || l.startsWith("claude models") -> group = "Claude"
+                group != null && "limit remaining" in l -> {
+                    val label = if ("week" in l) "Weekly" else if ("hour" in l) "${Regex("(\\d+)").find(l)?.value ?: hourWord(l)}-hour" else lines[i]
+                    // The description and the percent follow within the next few lines.
+                    val block = lines.subList(i + 1, minOf(lines.size, i + 4))
+                    val pctLine = block.firstOrNull { PERCENT.matches(it.replace(" ", "")) || PERCENT.containsMatchIn(it) }
+                    val left = pctLine?.let { PERCENT.find(it)?.groupValues?.get(1)?.toDouble() }
+                    if (left != null) {
+                        val reset = block.firstOrNull { it.contains("refresh", true) || it.contains("reset", true) }
+                        meters += Meter(label, (100 - left).coerceIn(0.0, 100.0), reset?.let { parseReset(it, nowMs, zone) }, group)
+                    }
+                }
+            }
+            i++
+        }
+        val plan = lines.firstOrNull { it.startsWith("Your plan:", ignoreCase = true) }
+            ?.substringAfter(':')?.trim()?.removePrefix("Google ")?.takeIf { it.isNotBlank() }
+        return Snapshot("antigravity", plan, meters, emptyList(), nowMs)
+    }
+
+    /** "five hour" -> "5" */
+    private fun hourWord(l: String): String =
+        listOf("one", "two", "three", "four", "five", "six", "seven", "eight").indexOfFirst { "$it hour" in l }
+            .let { if (it >= 0) (it + 1).toString() else "5" }
+
     // ---- helpers -------------------------------------------------------------------------
 
     private fun number(o: JSONObject, vararg keys: String): Double? {

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -33,7 +35,7 @@ import androidx.compose.ui.unit.dp
 class WidgetConfigActivity : ComponentActivity() {
     private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -50,7 +52,7 @@ class WidgetConfigActivity : ComponentActivity() {
                 val chosen = remember {
                     mutableStateListOf<Provider>().apply {
                         val saved = Store.services(context, widgetId)
-                        addAll(saved.ifEmpty { Provider.ALL.filter { it.signedIn() }.ifEmpty { listOf(Provider.CLAUDE, Provider.CODEX) } }.take(WidgetStyle.MAX_SERVICES))
+                        addAll(Provider.fitting(saved.ifEmpty { Provider.ALL.filter { it.signedIn() }.ifEmpty { listOf(Provider.CLAUDE, Provider.CODEX) } }))
                     }
                 }
                 val data = remember(chosen.toList()) { previewData(context, chosen.toList()) }
@@ -70,14 +72,18 @@ class WidgetConfigActivity : ComponentActivity() {
                             Text("Previews use sample numbers until you connect an account.", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("Show on this widget (up to four)", style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Show on this widget (up to four rows; Antigravity takes two)", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Provider.ALL.forEach { p ->
                                 FilterChip(
                                     selected = p in chosen,
                                     onClick = {
                                         if (p in chosen) { if (chosen.size > 1) chosen.remove(p) }
-                                        else { if (chosen.size >= WidgetStyle.MAX_SERVICES) chosen.removeAt(0); chosen.add(p) }
+                                        else {
+                                            chosen.add(p)
+                                            // Antigravity fills two rows; drop the oldest choices until it all fits in four.
+                                            while (chosen.sumOf { it.rows } > WidgetStyle.MAX_SERVICES) chosen.removeAt(0)
+                                        }
                                     },
                                     label = { Text(p.title) },
                                 )
