@@ -99,6 +99,21 @@ export async function mountApp(bridge) {
       <div class="services ${visible.length > 3 ? "many" : ""}" aria-busy="${loading}">${visible.map(provider => renderProvider(provider, data.providers[provider.id] || {}, now, look, dashboard)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
       <p class="pace-explainer">${look === "batteries" ? "Battery charge shows usage left · Colour shows your pace" : ["traffic", "one_number"].includes(look) ? "Colour shows your pace · Hover over a limit for details" : '<span class="pace-sample"></span> Dotted mark = even pace · Hover for details'}</p>
       </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span></div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh" ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
+    root.classList.toggle("many", !dashboard && visible.length > 3);
+    fitAll();
+  }
+  // More than three services in the popup: everything must still be in view, without scrolling.
+  // Shrink the cards step by step until the list fits (no effect where there is no layout, e.g. tests).
+  function fitAll() {
+    const list = root.querySelector(".services.many");
+    if (!list || dashboard) return;
+    const cards = [...list.querySelectorAll(".service-card")];
+    let zoom = 1;
+    cards.forEach(card => { card.style.zoom = ""; });
+    while (list.scrollHeight > list.clientHeight + 1 && zoom > 0.6) {
+      zoom -= 0.03;
+      cards.forEach(card => { card.style.zoom = zoom.toFixed(2); });
+    }
   }
   async function load() {
     const result = await bridge.send({ type: "state" });

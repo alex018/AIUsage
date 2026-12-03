@@ -4,7 +4,7 @@ Claude Code, ChatGPT Codex, Gemini and Google Antigravity subscription usage in 
 the same even-pace indicators as the Android app, and extra limits or credits when the service provides them.
 An expand button opens a wider dashboard. The toolbar badge shows the most concerning current limit.
 
-Three services fit together in the popup; with Antigravity added the list scrolls. Antigravity shows its two pools
+All services fit in the popup without scrolling; with Antigravity added the cards get a little smaller. Antigravity shows its two pools
 (Gemini models, and Claude and GPT models), each with a 5-hour and a weekly limit. Click the **four-square Looks button** beside the expand button to
 choose **Big numbers, Rings, Traffic lights, Batteries, One line, Countdown, Colour tiles, Gauges, Columns** or
 **One number**. The choice is saved on this device and also applies to the expanded dashboard. Batteries show capacity

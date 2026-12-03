@@ -101,8 +101,14 @@ body:not(.dashboard) .overview p { font-size: 10px; line-height: 15px; }
 body:not(.dashboard) .list-toolbar { flex-shrink: 0; margin-bottom: 8px; }
 body:not(.dashboard) .services { flex: 1; min-height: 0; grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 8px; }
 body:not(.dashboard) .service-card { min-height: 0; padding: 10px 12px; border-radius: 10px; }
-/* Four services (Antigravity adds two pools): the list scrolls instead of squeezing every card. */
-body:not(.dashboard) .services.many { grid-template-rows: none; grid-auto-rows: min-content; overflow-y: auto; padding-right: 2px; }
+/* Four services (Antigravity adds two pools): everything stays in view. The filters and subtitle make room,
+   cards get tighter, and ui.js shrinks the cards (CSS zoom) until the list fits without scrolling. */
+body:not(.dashboard) #app.many .list-toolbar, body:not(.dashboard) #app.many .overview p { display: none; }
+body:not(.dashboard) #app.many .overview { padding: 2px 1px 8px; }
+body:not(.dashboard) .services.many { grid-template-rows: none; grid-auto-rows: min-content; gap: 6px; overflow: hidden; }
+body:not(.dashboard) .services.many .service-card { padding: 8px 12px; }
+body:not(.dashboard) .services.many .limit-grid { margin-top: 4px; }
+body:not(.dashboard) .services.many .pool-title { margin-top: 4px; }
 .pool + .pool { margin-top: 6px; }
 .pool-title { margin-top: 8px; font-size: 9px; line-height: 12px; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
 .pool .limit-grid { margin-top: 4px; }
