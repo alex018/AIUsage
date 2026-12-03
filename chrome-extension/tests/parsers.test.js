@@ -76,6 +76,10 @@ test("Gemini handles remaining percentages, partial blocks and unknown reset tex
 test("English reset time variants preserve browser local timezone", () => {
   assert.equal(parseReset("Resets in 3 hr 12 min", now), now + 192 * 60000);
   assert.equal(parseReset("Resets in 2 days 5 hours", now), now + 2 * day + 5 * hour);
+  assert.equal(parseReset("It will fully refresh in 1 week.", now), now + 7 * day);
+  assert.equal(parseReset("It will fully refresh in 45 seconds.", now), now + 45000);
+  assert.equal(parseReset("It will fully refresh in less than a minute.", now), now + 60000);
+  assert.equal(parseReset("You have used some of your 5 hour limit, it will fully refresh in 45 minutes.", now), now + 45 * 60000);
   assert.equal(parseReset("Resets tomorrow at 6 AM", now), new Date(2026, 10, 22, 6).getTime());
   assert.equal(parseReset("Resets Dec 3, 9:00 PM", now), new Date(2026, 11, 3, 21).getTime());
   assert.equal(parseReset("Resets Tue 9:00 AM", now), new Date(2026, 10, 24, 9).getTime());

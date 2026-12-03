@@ -23,7 +23,8 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   if (!provider || controller.pending.has(provider.id)) return;
   controller.state().then(all => {
     const state = all[provider.id];
-    if (state.enabled && Date.now() - (state.lastAttemptMs || 0) > 60_000) return controller.refreshOne(provider.id);
+    const cooldown = state.error ? 5_000 : 60_000;
+    if (state.enabled && Date.now() - (state.lastAttemptMs || 0) > cooldown) return controller.refreshOne(provider.id);
   }).catch(report);
 });
 // Alarms can be lost across a browser restart. Re-check whenever the worker wakes.

@@ -74,3 +74,18 @@ test("injected reader refuses to fetch on a different origin", async () => {
   const result = await inPage("https://example.com/", () => { throw new Error("must not fetch"); }, () => readUsageInPage("claude"));
   assert.deepEqual(result, { status: 401 });
 });
+
+test("Antigravity reader slices around Models & Usage even after long workspace text", async () => {
+  const originalDocument = globalThis.document;
+  const usage = "Models & Usage\nYour plan: Google AI Pro\nGemini Models\nFive Hour Limit Remaining\n94%\nClaude and GPT models\nWeekly Limit Remaining\n97%";
+  globalThis.document = { body: { innerText: `${"workspace output\n".repeat(1000)}${usage}` } };
+  try {
+    const result = await inPage("https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models", () => {}, () => readUsageInPage("antigravity"));
+    assert.equal(result.status, 200);
+    assert.match(result.body.page, /Models & Usage/);
+    assert.match(result.body.page, /Claude and GPT models/);
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  }
+});

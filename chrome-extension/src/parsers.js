@@ -97,9 +97,18 @@ export function parseCodex(root, now = Date.now()) {
 export function parseReset(text, now = Date.now()) {
   const value = text.toLowerCase().trim();
   if (!value) return null;
-  if (/\bin\s+(?:about\s+|~\s*)?\d/.test(value)) {
-    const unit = pattern => Number(value.match(new RegExp(`(\\d+)\\s*(?:${pattern})\\b`))?.[1] || 0);
-    const duration = unit("d|day|days") * 86400000 + unit("h|hr|hrs|hour|hours") * 3600000 + unit("m|min|mins|minute|minutes") * 60000;
+  const rel = value.match(/\bin\s+(?:(?:about|around|under|less than)\s+|~?\s*<?\s*)?(?:\d+|an?)\s*(?:w|wk|wks|week|weeks|d|day|days|h|hr|hrs|hour|hours|m|min|mins|minute|minutes|s|sec|secs|second|seconds)\b/);
+  if (rel) {
+    const tail = value.slice(rel.index);
+    const unit = pattern => {
+      const m = tail.match(new RegExp(`(\\d+|\\ban?)\\s*(?:${pattern})\\b`));
+      return m ? (/^\d+$/.test(m[1]) ? Number(m[1]) : 1) : 0;
+    };
+    const duration = unit("w|wk|wks|week|weeks") * 604800000
+      + unit("d|day|days") * 86400000
+      + unit("h|hr|hrs|hour|hours") * 3600000
+      + unit("m|min|mins|minute|minutes") * 60000
+      + unit("s|sec|secs|second|seconds") * 1000;
     if (duration) return now + duration;
   }
   const clock = value.match(/\b(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b/);
