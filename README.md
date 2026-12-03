@@ -23,7 +23,7 @@ A fourth service, DeepSeek balance, is planned.
 
 The [Chrome extension](chrome-extension/README.md) shows the same services in a toolbar popup, with reset
 countdowns, pace indicators, ten selectable looks, a usage badge and a wider dashboard. Three services fit in the
-popup; with Antigravity added the list scrolls. It uses your existing Chrome sign-ins and refreshes
+popup; with Antigravity added the cards get a little smaller so all stay in view. It uses your existing Chrome sign-ins and refreshes
 every 15 minutes while Chrome runs. No API key or Android app is needed.
 
 To install, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the

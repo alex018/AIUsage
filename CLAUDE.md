@@ -53,7 +53,7 @@ Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; 
 - `src/controller.js` owns local storage, refresh concurrency, 15-minute alarms and the badge; `src/background.js` wires events.
 - `src/ui.js`, `popup.css` and `popup.html` render the popup and expanded dashboard. Treat all provider text as untrusted.
 - `src/looks.js` ports all ten Android `WidgetStyle` looks. Store the selection in local `appearance.look`. Three service
-  cards fit the 580 px popup; with more (`.services.many`) the list scrolls; errors and look selection overlay it, and extra usage is in the dashboard.
+  cards fit the 580 px popup; with more (`.services.many`) the subtitle and filters hide and `fitAll()` in `ui.js` zooms the cards down until all fit (no scrolling); errors and look selection overlay it, and extra usage is in the dashboard.
 - Tab readiness means a usable DOM, not a fully loaded tab. Use `injectImmediately` for readiness probes and usage
   reads; prefer the usage page and skip frozen tabs and public artifacts. Do not wait on stalled page subresources.
 - Disconnect erases extension readings and stops refresh; leave Chrome's website cookies alone. Failed refreshes retain
