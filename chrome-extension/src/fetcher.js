@@ -48,23 +48,32 @@ export function createFetcher(api) {
         for (const candidate of tabs) {
           if (await ready(candidate, provider)) { tab = candidate; break; }
         }
-        if (!tab) {
-          tab = await api.tabs.create({ url: provider.startUrl, active: false });
-          created = tab.id;
-          ownedTabs.add(created);
+        const readTab = async target => {
+          if (!target.url || new URL(target.url).origin !== provider.origin) return { status: 401 };
+          const results = await api.scripting.executeScript({
+            target: { tabId: target.id }, world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args: [provider.id],
+          });
+          return results[0]?.result || { status: 0 };
+        };
+        if (tab) {
+          const result = await readTab(tab);
+          // Reused DOM-scraped tabs can be stale (e.g. closed Antigravity Settings modal); fall back to a fresh tab.
+          if (result.status !== 404 && result.status !== 0) return result;
+          if (provider.id !== "antigravity" && provider.id !== "gemini" && result.status === 404) return result;
         }
-        if (created !== undefined) tab = await waitForPage(tab.id, provider);
-        if (!tab.url || new URL(tab.url).origin !== provider.origin) return { status: 401 };
-        const results = await api.scripting.executeScript({
-          target: { tabId: tab.id }, world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args: [provider.id],
-        });
-        return results[0]?.result || { status: 0 };
+        tab = await api.tabs.create({ url: provider.startUrl, active: false });
+        created = tab.id;
+        ownedTabs.add(created);
+        tab = await waitForPage(tab.id, provider);
+        return await readTab(tab);
       } finally {
         if (created !== undefined) {
           // Never close a temporary tab the user has since selected, navigated or pinned.
           try {
             const tab = await api.tabs.get(created);
-            if (!tab.active && !tab.pinned && (tab.url === provider.startUrl || tab.url === provider.usageUrl)) {
+            const samePage = tab.url === provider.startUrl || tab.url === provider.usageUrl
+              || (provider.id === "antigravity" && tab.url?.startsWith(`${provider.origin}/remote`));
+            if (!tab.active && !tab.pinned && samePage) {
               await api.tabs.remove(created);
             }
           } catch { /* Already closed by the user. */ }

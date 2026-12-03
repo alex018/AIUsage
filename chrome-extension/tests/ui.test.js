@@ -208,6 +208,7 @@ test("Antigravity shows both pools, each with its 5-hour and weekly limit, and f
     const card = ui.doc.querySelector(".service-card.antigravity");
     assert.deepEqual([...card.querySelectorAll(".pool-title")].map(e => e.textContent), ["Gemini models", "Claude and GPT models"]);
     assert.equal(card.querySelectorAll('[role="progressbar"]').length, 4);
+    assert.equal(card.querySelectorAll('.pace-mark').length, 4);
     // 5-hour first in each pool, like the other services
     assert.match(card.querySelector(".pool").textContent, /5-hour[\s\S]*Weekly/);
     assert.ok(ui.doc.querySelector(".services").classList.contains("many"));

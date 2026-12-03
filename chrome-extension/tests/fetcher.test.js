@@ -68,3 +68,29 @@ test("the readiness probe will not accept a document from a different origin", a
   assert.deepEqual(await createFetcher(api).fetch(claude), reading);
   assert.equal(calls.reads[0].target.tabId, 100);
 });
+
+test("Antigravity falls back to a fresh background tab when a reused tab returns 404", async () => {
+  const antigravity = PROVIDERS.find(provider => provider.id === "antigravity");
+  const calls = { created: [], removed: [], reads: [] };
+  const existing = { id: 1, url: antigravity.usageUrl, status: "complete", active: false };
+  const fresh = { id: 101, url: `${antigravity.origin}/remote?settingsOpen=true&settingsScreen=Models&ws=1`, status: "complete", active: false };
+  const api = {
+    tabs: {
+      async query() { return [existing]; },
+      async get(id) { return [existing, fresh].find(tab => tab.id === id); },
+      async create(options) { calls.created.push(options); return fresh; },
+      async remove(id) { calls.removed.push(id); },
+    },
+    scripting: {
+      async executeScript(options) {
+        calls.reads.push(options.target.tabId);
+        return [{ result: options.target.tabId === 1 ? { status: 404 } : { status: 200, body: { page: "ok" } } }];
+      },
+    },
+  };
+  const result = await createFetcher(api).fetch(antigravity);
+  assert.equal(result.status, 200);
+  assert.deepEqual(calls.reads, [1, 101]);
+  assert.equal(calls.created.length, 1);
+  assert.deepEqual(calls.removed, [101]);
+});

@@ -61,17 +61,42 @@ export async function readUsageInPage(id) {
     }
     if (id === "antigravity") {
       // The Models & Usage panel draws itself after the app loads; wait for its "Limit Remaining" rows.
-      let clicked = false;
-      for (let attempt = 0; attempt < 44; attempt++) {
+      let previous = "";
+      const sliceUsage = text => {
+        const at = text.search(/models\s*&\s*usage/i);
+        const anchor = at >= 0 ? at : text.search(/your plan:/i);
+        const fallback = text.toLowerCase().lastIndexOf("limit remaining");
+        const start = anchor >= 0 ? Math.max(0, anchor - 200) : fallback >= 0 ? Math.max(0, fallback - 2000) : 0;
+        return text.slice(start, start + 12_000);
+      };
+      const clickExact = label => {
+        const matches = [...document.querySelectorAll("button, a, [role=tab], [role=button], [role=menuitem], [role=treeitem], li, div, span")]
+          .filter(element => element.innerText?.trim() === label);
+        const target = matches.find(element => !matches.some(other => other !== element && element.contains(other)));
+        if (target) target.click();
+        return Boolean(target);
+      };
+      for (let attempt = 0; attempt < 60; attempt++) {
         const page = document.body?.innerText || "";
-        if (/limit remaining/i.test(page) && /\d+\s*%/.test(page)) return { status: 200, body: { page: page.slice(0, 12_000) } };
-        if (attempt > 10 && /welcome to antigravity/i.test(page) && /sign in/i.test(page) && !/settings/i.test(page)) return { status: 401 };
-        // If settings opened on another screen, open "Models" (reads only; changes nothing).
-        if (!clicked && attempt > 6) {
-          const models = [...document.querySelectorAll("button, a, [role=tab], [role=button], li")].find(e => e.innerText?.trim() === "Models");
-          if (models) { models.click(); clicked = true; }
+        const hasLimits = /limit remaining/i.test(page) && /\d+\s*%/.test(page);
+        const hasBothPools = /gemini models/i.test(page) && /claude (?:and|&) gpt|claude models/i.test(page);
+        if (hasLimits && (hasBothPools || (attempt > 8 && page === previous))) {
+          return { status: 200, body: { page: sliceUsage(page) } };
         }
+        if (attempt > 10 && /welcome to antigravity/i.test(page) && /sign in/i.test(page) && !/settings/i.test(page)) return { status: 401 };
+        // If settings opened on another screen (or stayed closed), open Models (reads only; changes nothing).
+        if (!hasLimits && attempt >= 6 && attempt % 6 === 0) {
+          if (!clickExact("Models")) {
+            const settings = document.querySelector('button[aria-label="Settings"], [role="button"][aria-label="Settings"], button[title="Settings"]');
+            if (settings) settings.click();
+          }
+        }
+        previous = page;
         await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      const finalPage = document.body?.innerText || "";
+      if (/limit remaining/i.test(finalPage) && /\d+\s*%/.test(finalPage)) {
+        return { status: 200, body: { page: sliceUsage(finalPage) } };
       }
       return { status: 404 };
     }
