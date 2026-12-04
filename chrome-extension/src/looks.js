@@ -38,7 +38,7 @@ function track(item, left = false) {
   return `<span class="look-track"><span class="look-fill" style="width:${width}%"></span>${item.status !== "unknown" && item.pace !== null ? `<span class="pace-mark" style="left:${clamp(mark)}%"></span>` : ""}</span>`;
 }
 function reset(item) {
-  return `<span class="look-reset">${item.expired ? "Reset passed · refresh" : item.resetIn ? `Resets in ${escapeHtml(item.resetIn)}` : "Reset time unavailable"}</span>`;
+  return `<span class="look-reset">${item.expired ? "Reset passed · refresh" : item.resetIn ? `Resets in ${escapeHtml(item.resetIn)}` : item.percent === 0 ? "Full limit available" : "Reset time unavailable"}</span>`;
 }
 function ring(item) {
   const angle = (item.pace || 0) / 100 * 2 * Math.PI - Math.PI / 2;

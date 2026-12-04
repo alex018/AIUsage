@@ -39,64 +39,131 @@ export async function readUsageInPage(id) {
       }
       return { status: last.status };
     }
+    let lastWake = 0;
+    const waitNext = ms => new Promise(resolve => {
+      let settled = false, observer;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        observer?.disconnect();
+        clearTimeout(timer);
+        lastWake = Date.now();
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      if (typeof MutationObserver === "function" && document.documentElement) {
+        observer = new MutationObserver(() => {
+          if (Date.now() - lastWake >= 80) done();
+        });
+        observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+      }
+    });
     if (id === "gemini") {
-      if (location.pathname !== "/usage" && location.pathname !== "/usage/") return { status: 404 };
-      let previous = "";
-      for (let attempt = 0; attempt < 40; attempt++) {
-        const block = selector => document.querySelector(selector)?.innerText || "";
+      const deadline = Date.now() + 20_000;
+      let previous = "", stable = 0;
+      while (Date.now() < deadline) {
+        if (/sign in|anmelden/i.test(document.title || "")) return { status: 401 };
+        const fullPage = document.body?.innerText || "";
+        if (!/^(?:\/u\/\d+)?\/usage\/?$/.test(location.pathname)) {
+          if (/\bsign in\b/i.test(fullPage) && !/usage limits/i.test(fullPage)) return { status: 401 };
+          return { status: 404 };
+        }
+        const block = selector => document.querySelector?.(selector)?.innerText || "";
         const cur = block('[data-test-id="gxu-currently"], .gxu-currently');
         const wk = block('[data-test-id="gxu-weekly"], .gxu-weekly');
-        const page = document.body?.innerText || "";
-        if (/sign in|anmelden/i.test(document.title)) return { status: 401 };
-        // Wait until both windows appear, or the partial result has stopped changing.
-        const raw = JSON.stringify({ cur, wk, page: page.slice(0, 12_000) });
-        const percentages = page.match(/\d+(?:\.\d+)?\s*%/g) || [];
-        if ((cur && wk && /%/.test(cur) && /%/.test(wk)) || (attempt > 8 && raw === previous && percentages.length)) {
-          return { status: 200, body: { cur, wk, page: page.slice(0, 12_000) } };
+        const mainText = document.querySelector?.("main, [role=main]")?.innerText || "";
+        const source = /%/.test(mainText) ? mainText : fullPage;
+        const start = source.search(/usage limits|(?:current|5[- ]hour|session)(?:\s+(?:usage|limit))?/i);
+        const page = (start >= 0 ? source.slice(Math.max(0, start - 120)) : source).slice(0, 12_000);
+        if (!cur && !wk && !/%/.test(page) && /\bsign in\b/i.test(fullPage) && !/usage limits/i.test(fullPage)) {
+          return { status: 401 };
         }
+        const bothBlocks = cur && wk && /%/.test(cur) && /%/.test(wk);
+        const curAt = page.search(/(?:current|5[- ]hour|session)(?:\s+(?:usage|limit))?/i);
+        const wkAt = page.search(/weekly(?:\s+(?:usage|limit))?/i);
+        const bothSections = curAt >= 0 && wkAt >= 0
+          && /\d+(?:\.\d+)?\s*%/.test(page.slice(curAt, wkAt > curAt ? wkAt : undefined))
+          && /\d+(?:\.\d+)?\s*%/.test(page.slice(wkAt, curAt > wkAt ? curAt : undefined));
+        if (bothBlocks || bothSections) {
+          return { status: 200, body: { cur, wk, page } };
+        }
+        const percentages = page.match(/\d+(?:\.\d+)?\s*%/g) || [];
+        const raw = JSON.stringify({ cur, wk, page });
+        stable = percentages.length && raw === previous ? stable + 1 : 0;
+        if (stable >= 3) return { status: 200, body: { cur, wk, page } };
         previous = raw;
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await waitNext(500);
       }
       return { status: 404 };
     }
     if (id === "antigravity") {
       // The Models & Usage panel draws itself after the app loads; wait for its "Limit Remaining" rows.
-      let previous = "";
+      const deadline = Date.now() + 25_000;
+      const started = Date.now();
+      let previous = "", stable = 0, lastClickAt = 0;
       const sliceUsage = text => {
         const at = text.search(/models\s*&\s*usage/i);
-        const anchor = at >= 0 ? at : text.search(/your plan:/i);
+        const anchor = at >= 0 ? at : text.search(/your plan:|gemini models|claude (?:and|&) gpt/i);
         const fallback = text.toLowerCase().lastIndexOf("limit remaining");
         const start = anchor >= 0 ? Math.max(0, anchor - 200) : fallback >= 0 ? Math.max(0, fallback - 2000) : 0;
         return text.slice(start, start + 12_000);
       };
+      const inspectLimits = text => {
+        const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
+        let headings = 0, ready = 0;
+        for (let i = 0; i < lines.length; i++) {
+          if (!/limit remaining/i.test(lines[i])) continue;
+          headings++;
+          let block = lines[i];
+          for (let j = i + 1; j < Math.min(lines.length, i + 6); j++) {
+            if (/limit remaining|^gemini models|^claude (?:and|&) gpt|^claude models/i.test(lines[j])) break;
+            block += `\n${lines[j]}`;
+          }
+          if (/\d+(?:\.\d+)?\s*%/.test(block)) ready++;
+        }
+        return { headings, ready };
+      };
       const clickExact = label => {
-        const matches = [...document.querySelectorAll("button, a, [role=tab], [role=button], [role=menuitem], [role=treeitem], li, div, span")]
+        const matches = [...(document.querySelectorAll?.("button, a, [role=tab], [role=button], [role=menuitem], [role=treeitem], [role=option], li, div, span") || [])]
           .filter(element => element.innerText?.trim() === label);
         const target = matches.find(element => !matches.some(other => other !== element && element.contains(other)));
-        if (target) target.click();
+        if (target) (target.closest?.("button, a, [role=tab], [role=button], [role=menuitem], [role=treeitem], [role=option], li") || target).click();
         return Boolean(target);
       };
-      for (let attempt = 0; attempt < 60; attempt++) {
-        const page = document.body?.innerText || "";
-        const hasLimits = /limit remaining/i.test(page) && /\d+\s*%/.test(page);
-        const hasBothPools = /gemini models/i.test(page) && /claude (?:and|&) gpt|claude models/i.test(page);
-        if (hasLimits && (hasBothPools || (attempt > 8 && page === previous))) {
-          return { status: 200, body: { page: sliceUsage(page) } };
+      while (Date.now() < deadline) {
+        if (/sign in|anmelden/i.test(document.title || "")) return { status: 401 };
+        const fullPage = document.body?.innerText || "";
+        const dialog = [...(document.querySelectorAll?.('[role="dialog"], [aria-modal="true"]') || [])]
+          .map(element => element.innerText || "").find(text => /limit remaining|models\s*&\s*usage|gemini models/i.test(text));
+        const sliced = sliceUsage(dialog || fullPage);
+        const { headings, ready } = inspectLimits(sliced);
+        const hasBothPools = /gemini models/i.test(sliced) && /claude (?:and|&) gpt|claude models/i.test(sliced);
+        if (ready > 0 && hasBothPools && ready === headings) {
+          return { status: 200, body: { page: sliced } };
         }
-        if (attempt > 10 && /welcome to antigravity/i.test(page) && /sign in/i.test(page) && !/settings/i.test(page)) return { status: 401 };
+        stable = ready > 0 && sliced === previous ? stable + 1 : 0;
+        if (stable >= 3) {
+          return { status: 200, body: { page: sliced } };
+        }
+        const elapsed = Date.now() - started;
+        if (elapsed > 3_500 && /\bsign in\b/i.test(fullPage) && !/settings|models|limit remaining/i.test(fullPage)
+          && (/welcome to antigravity|sign in with google|get started/i.test(fullPage) || fullPage.length < 600)) {
+          return { status: 401 };
+        }
         // If settings opened on another screen (or stayed closed), open Models (reads only; changes nothing).
-        if (!hasLimits && attempt >= 6 && attempt % 6 === 0) {
-          if (!clickExact("Models")) {
-            const settings = document.querySelector('button[aria-label="Settings"], [role="button"][aria-label="Settings"], button[title="Settings"]');
+        if (ready === 0 && elapsed >= 2_500 && Date.now() - lastClickAt >= 3_000) {
+          lastClickAt = Date.now();
+          if (!clickExact("Models") && !clickExact("Models & Usage")) {
+            const settings = document.querySelector?.('button[aria-label="Settings"], [role="button"][aria-label="Settings"], button[title="Settings"]');
             if (settings) settings.click();
           }
         }
-        previous = page;
-        await new Promise(resolve => setTimeout(resolve, 500));
+        previous = sliced;
+        await waitNext(500);
       }
-      const finalPage = document.body?.innerText || "";
-      if (/limit remaining/i.test(finalPage) && /\d+\s*%/.test(finalPage)) {
-        return { status: 200, body: { page: sliceUsage(finalPage) } };
+      const finalSlice = sliceUsage(document.body?.innerText || "");
+      if (inspectLimits(finalSlice).ready > 0) {
+        return { status: 200, body: { page: finalSlice } };
       }
       return { status: 404 };
     }

@@ -1,4 +1,4 @@
-import { PROVIDERS, STALE_MS } from "./providers.js";
+import { PROVIDERS, providerRows, STALE_MS } from "./providers.js";
 import { assess, ago, STATUS, worstMeter } from "./pace.js";
 import { normalizeLook, renderLimits, lookPicker, escapeHtml as escape } from "./looks.js";
 
@@ -22,7 +22,7 @@ function renderMeter(raw, saved, now) {
       <span class="fill" style="width:${Math.min(100, raw.percent)}%"></span>
       ${!unknown && item.pace !== null ? `<span class="pace-mark" style="left:${item.pace}%" title="Even pace: ${Math.round(item.pace)}%"></span>` : ""}
     </div>
-    <div class="meter-caption"><span title="${escape(resetDate)}">${item.expired ? "Reset passed · refresh needed" : item.resetIn ? `Resets in ${escape(item.resetIn)}` : "Reset time unavailable"}</span>
+    <div class="meter-caption"><span title="${escape(resetDate)}">${item.expired ? "Reset passed · refresh needed" : item.resetIn ? `Resets in ${escape(item.resetIn)}` : raw.percent === 0 ? "Full limit available" : "Reset time unavailable"}</span>
       ${!unknown && item.runsOutIn ? `<span class="forecast">May run out in ${escape(item.runsOutIn)}</span>` : ""}</div>
   </div>`;
 }
@@ -90,22 +90,24 @@ export async function mountApp(bridge) {
     const subtitle = !connected ? "Connect your accounts to see your usage."
       : `${connected} of ${PROVIDERS.length} connected${incomplete ? " · Refresh needed" : " · All up to date"}`;
     const visible = PROVIDERS.filter(provider => filter !== "connected" || data.providers[provider.id]?.enabled);
+    const visibleRows = visible.reduce((sum, provider) => sum + (data.providers[provider.id]?.enabled ? providerRows(provider) : 1), 0);
+    const many = visibleRows > 3;
     const refreshing = busy || states.some(state => state.refreshing && now - state.lastAttemptMs < 90_000);
     root.innerHTML = `<header class="app-header"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AIUsage</span></div>
       <div class="header-actions"><span class="private-label">${icons.shield} On your device</span><button class="icon-button" data-action="choose-looks" title="Choose your look" aria-label="Choose your look">${icons.looks}</button>${!dashboard ? `<button class="icon-button" data-action="expand" title="Open dashboard" aria-label="Open dashboard">${icons.expand}</button>` : ""}</div></header>
       <main><section class="overview"><div class="eyebrow">YOUR AI, IN BALANCE</div><h1>${summary}</h1><p>${subtitle}</p></section>
       <div class="list-toolbar"><div class="filters" aria-label="Service filter"><button data-action="filter" data-id="all" aria-pressed="${filter === "all"}">All services</button><button data-action="filter" data-id="connected" aria-pressed="${filter === "connected"}">Connected <span>${connected}</span></button></div><span class="service-count">${String(visible.length).padStart(2, "0")} SERVICES</span></div>
       ${notice ? `<p class="notice" role="alert">${escape(notice)}</p>` : ""}
-      <div class="services ${visible.length > 3 ? "many" : ""}" aria-busy="${loading}">${visible.map(provider => renderProvider(provider, data.providers[provider.id] || {}, now, look, dashboard)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
+      <div class="services ${many ? "many" : ""}" aria-busy="${loading}">${visible.map(provider => renderProvider(provider, data.providers[provider.id] || {}, now, look, dashboard)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
       <p class="pace-explainer">${look === "batteries" ? "Battery charge shows usage left · Colour shows your pace" : ["traffic", "one_number"].includes(look) ? "Colour shows your pace · Hover over a limit for details" : '<span class="pace-sample"></span> Dotted mark = even pace · Hover for details'}</p>
       </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span></div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh" ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
-    root.classList.toggle("many", !dashboard && visible.length > 3);
+    root.classList.toggle("many", !dashboard && many);
     fitAll();
   }
-  // More than three services in the popup: everything must still be in view, without scrolling.
+  // More than three limit rows in the popup: everything must still be in view, without scrolling.
   // Shrink the cards step by step until the list fits (no effect where there is no layout, e.g. tests).
   function fitAll() {
-    const list = root.querySelector(".services.many");
+    const list = root.querySelector(".services");
     if (!list || dashboard) return;
     const cards = [...list.querySelectorAll(".service-card")];
     let zoom = 1;
@@ -163,7 +165,11 @@ export async function mountApp(bridge) {
     // Cached readings render first; refresh in the worker survives closing the popup.
     const due = PROVIDERS.filter(provider => {
       const state = data.providers[provider.id];
-      return state?.enabled && (!state.lastAttemptMs || Date.now() - state.lastAttemptMs > 60_000);
+      if (!state?.enabled) return false;
+      const now = Date.now();
+      const expired = state.snapshot?.meters?.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now);
+      const healthy = Boolean(state.snapshot && !state.error && !expired);
+      return !state.lastAttemptMs || now - state.lastAttemptMs > (healthy ? 5 * 60_000 : 60_000);
     });
     for (const provider of due) {
       bridge.send({ type: "refresh", id: provider.id }).then(result => {

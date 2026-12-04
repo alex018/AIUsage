@@ -1,4 +1,4 @@
-import { PROVIDERS } from "./providers.js";
+import { PROVIDERS, isReusableTabUrl } from "./providers.js";
 import { createFetcher } from "./fetcher.js";
 import { createController } from "./controller.js";
 
@@ -19,11 +19,11 @@ chrome.alarms.onAlarm.addListener(alarm => {
 });
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   if (change.status !== "complete" || fetcher.ownedTabs.has(tabId) || !tab.url || tab.incognito) return;
-  const provider = PROVIDERS.find(provider => tab.url.startsWith(`${provider.origin}/`));
+  const provider = PROVIDERS.find(candidate => isReusableTabUrl(tab.url, candidate));
   if (!provider || controller.pending.has(provider.id)) return;
   controller.state().then(all => {
     const state = all[provider.id];
-    const cooldown = state.error ? 5_000 : 60_000;
+    const cooldown = !state.snapshot || state.error ? 5_000 : 60_000;
     if (state.enabled && Date.now() - (state.lastAttemptMs || 0) > cooldown) return controller.refreshOne(provider.id);
   }).catch(report);
 });
