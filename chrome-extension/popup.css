@@ -36,6 +36,7 @@ h1 { font-size: 24px; font-weight: 550; letter-spacing: -.8px; margin: 0 0 9px; 
 .claude .provider-mark { color: #dfb299; background: #d38b5e1c; font-family: Georgia, serif; }
 .codex .provider-mark { color: #aecdbf; background: #7fc4a31a; font-size: 16px; font-weight: 650; font-family: ui-monospace, monospace; }
 .gemini .provider-mark { color: #b6bdf3; background: #9a9ce61a; font-size: 27px; }
+.antigravity .provider-mark { color: #9ec8f5; background: #6ba8ec1c; font-size: 18px; font-weight: 650; }
 .provider-title { flex: 1; min-width: 0; }
 h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -.15px; }
 .provider-title p { color: var(--subtle); font-size: 9px; margin: 4px 0 0; }
@@ -99,23 +100,25 @@ body:not(.dashboard) .overview .eyebrow { display: none; }
 body:not(.dashboard) h1 { font-size: 18px; line-height: 21px; margin-bottom: 5px; letter-spacing: -.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body:not(.dashboard) .overview p { font-size: 10px; line-height: 15px; }
 body:not(.dashboard) .list-toolbar { flex-shrink: 0; margin-bottom: 8px; }
-body:not(.dashboard) .services { flex: 1; min-height: 0; grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 8px; }
+body:not(.dashboard) .services { flex: 1; min-height: 0; grid-auto-rows: min-content; align-content: start; gap: 8px; overflow: hidden; }
 body:not(.dashboard) .service-card { min-height: 0; padding: 10px 12px; border-radius: 10px; }
-/* Four services (Antigravity adds two pools): everything stays in view. The filters and subtitle make room,
+/* Four or more limit rows (Antigravity adds two pools): everything stays in view. The filters and subtitle make room,
    cards get tighter, and ui.js shrinks the cards (CSS zoom) until the list fits without scrolling. */
 body:not(.dashboard) #app.many .list-toolbar, body:not(.dashboard) #app.many .overview p { display: none; }
 body:not(.dashboard) #app.many .overview { padding: 2px 1px 8px; }
-body:not(.dashboard) .services.many { grid-template-rows: none; grid-auto-rows: min-content; gap: 6px; overflow: hidden; }
+body:not(.dashboard) .services.many { gap: 6px; }
 body:not(.dashboard) .services.many .service-card { padding: 8px 12px; }
 body:not(.dashboard) .services.many .limit-grid { margin-top: 4px; }
-body:not(.dashboard) .services.many .pool-title { margin-top: 4px; }
-.pool + .pool { margin-top: 6px; }
-.pool-title { margin-top: 8px; font-size: 9px; line-height: 12px; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
+body:not(.dashboard) .services.many .pool-title { margin-top: 6px; }
+.pool + .pool { margin-top: 8px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent); }
+.pool-title { margin-top: 9px; font-size: 9px; line-height: 12px; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
+.pool + .pool .pool-title { margin-top: 0; }
 .pool .limit-grid { margin-top: 4px; }
-body:not(.dashboard) .service-heading { height: 30px; gap: 8px; }
+body:not(.dashboard) .service-heading { min-height: 30px; gap: 8px; }
 body:not(.dashboard) .provider-mark { width: 28px; height: 28px; font-size: 21px; border-radius: 8px; }
 body:not(.dashboard) .codex .provider-mark { font-size: 14px; }
 body:not(.dashboard) .gemini .provider-mark { font-size: 24px; }
+body:not(.dashboard) .antigravity .provider-mark { font-size: 16px; }
 body:not(.dashboard) h2 { flex-wrap: nowrap; font-size: 12px; line-height: 16px; }
 body:not(.dashboard) .plan { max-width: 90px; }
 .popup-status { font-size: 9px; line-height: 12px; margin-top: 2px; }
@@ -207,5 +210,5 @@ body:not(.dashboard) .notice { position: fixed; z-index: 15; left: 16px; right: 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 @media (prefers-color-scheme: light) {
   :root { color-scheme: light; --bg: #f8f9f6; --panel: #fff; --panel-hover: #edf0e9; --border: #dfe5db; --text: #1f312a; --muted: #5a6d62; --subtle: #697c70; --green: #367552; --good: #428867; --warn: #9c681f; --bad: #bd4d56; --track: #e7ece5; --shadow: 0 10px 24px #20352915; }
-  .brand-mark { background: #bcdfc4; }.refresh-button { background: #d5e9d5; }.claude .provider-mark { color: #95603c; }.codex .provider-mark { color: #3e735b; }.gemini .provider-mark { color: #6667aa; }
+  .brand-mark { background: #bcdfc4; }.refresh-button { background: #d5e9d5; }.claude .provider-mark { color: #95603c; }.codex .provider-mark { color: #3e735b; }.gemini .provider-mark { color: #6667aa; }.antigravity .provider-mark { color: #35699c; }
 }

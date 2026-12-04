@@ -276,8 +276,13 @@ object Parsers {
                 l.startsWith("claude and gpt") || l.startsWith("claude & gpt") || l.startsWith("claude models") -> group = "Claude"
                 group != null && "limit remaining" in l -> {
                     val label = if ("week" in l) "Weekly" else if ("hour" in l) "${Regex("(\\d+)").find(l)?.value ?: hourWord(l)}-hour" else lines[i]
-                    // The description and the percent follow within the next few lines.
-                    val block = lines.subList(i + 1, minOf(lines.size, i + 4))
+                    // Stop before the next limit or pool heading so a 100%-left row without a refresh line never steals the next row's reset.
+                    val block = mutableListOf(lines[i])
+                    for (j in (i + 1) until minOf(lines.size, i + 6)) {
+                        val next = lines[j].lowercase()
+                        if ("limit remaining" in next || next.startsWith("gemini models") || next.startsWith("claude and gpt") || next.startsWith("claude & gpt") || next.startsWith("claude models")) break
+                        block += lines[j]
+                    }
                     val pctLine = block.firstOrNull { PERCENT.matches(it.replace(" ", "")) || PERCENT.containsMatchIn(it) }
                     val left = pctLine?.let { PERCENT.find(it)?.groupValues?.get(1)?.toDouble() }
                     if (left != null) {

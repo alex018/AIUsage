@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createFetcher } from "../src/fetcher.js";
-import { PROVIDERS } from "../src/providers.js";
+import { PROVIDERS, isReusableTabUrl } from "../src/providers.js";
 
 const claude = PROVIDERS[0];
 const reading = { status: 200, body: { org: { tier: "pro" }, usage: { five_hour: { utilization: 38 } } } };
@@ -93,4 +93,58 @@ test("Antigravity falls back to a fresh background tab when a reused tab returns
   assert.deepEqual(calls.reads, [1, 101]);
   assert.equal(calls.created.length, 1);
   assert.deepEqual(calls.removed, [101]);
+});
+
+test("Gemini reuses multi-account /u/N/usage tabs and cleans up redirected /u/0/usage background tabs", async () => {
+  const gemini = PROVIDERS.find(provider => provider.id === "gemini");
+  const antigravity = PROVIDERS.find(provider => provider.id === "antigravity");
+  assert.equal(isReusableTabUrl("https://gemini.google.com/u/1/usage", gemini), true);
+  assert.equal(isReusableTabUrl("https://gemini.google.com/app", gemini), false);
+  assert.equal(isReusableTabUrl("https://antigravity.google.com/remote", antigravity), false);
+  assert.equal(isReusableTabUrl("https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models", antigravity), true);
+
+  const removed = [];
+  const redirected = { id: 202, url: "https://gemini.google.com/u/0/usage", status: "complete", active: false };
+  const api = {
+    tabs: {
+      async query() { return []; },
+      async create() { return redirected; },
+      async get() { return redirected; },
+      async remove(id) { removed.push(id); },
+    },
+    scripting: {
+      async executeScript() { return [{ result: { status: 200, body: { page: "ok" } } }]; },
+    },
+  };
+  const result = await createFetcher(api).fetch(gemini);
+  assert.equal(result.status, 200);
+  assert.deepEqual(removed, [202]);
+});
+
+test("fetcher survives a transient OAuth redirect before settling back on Antigravity", async () => {
+  const antigravity = PROVIDERS.find(provider => provider.id === "antigravity");
+  let gets = 0, scripts = 0;
+  const api = {
+    tabs: {
+      async query() { return []; },
+      async create() { return { id: 303, status: "loading", active: false }; },
+      async get() {
+        gets++;
+        // Poll 1: hidden cross-origin OAuth bounce (Chrome omits tab.url without host permission).
+        if (gets === 1) return { id: 303, status: "complete", url: undefined, active: false };
+        return { id: 303, status: "complete", url: antigravity.startUrl, active: false };
+      },
+      async remove() {},
+    },
+    scripting: {
+      async executeScript() {
+        scripts++;
+        if (scripts === 1) throw new Error("Frame with ID 0 was removed");
+        return [{ result: { status: 200, body: { page: "ok" } } }];
+      },
+    },
+  };
+  const result = await createFetcher(api).fetch(antigravity);
+  assert.equal(result.status, 200);
+  assert.equal(scripts, 2);
 });

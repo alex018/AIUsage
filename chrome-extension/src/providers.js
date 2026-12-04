@@ -12,6 +12,20 @@ export const PROVIDERS = [
 ];
 
 export const providerById = id => PROVIDERS.find(provider => provider.id === id);
+export const providerRows = provider => provider.id === "antigravity" ? 2 : 1;
 export const storageKey = id => `provider:${id}`;
 export const REFRESH_MINUTES = 15;
 export const STALE_MS = 20 * 60_000;
+
+export function isReusableTabUrl(rawUrl, provider) {
+  try {
+    const url = new URL(rawUrl);
+    if (url.origin !== provider.origin) return false;
+    if (provider.id === "gemini") return /^(?:\/u\/\d+)?\/usage\/?$/.test(url.pathname);
+    // Antigravity: only a tab already showing Settings > Models; a working session tab is left alone.
+    if (provider.id === "antigravity") return url.searchParams.get("settingsScreen") === "Models";
+    return !/^\/(?:artifacts?|share|public|login|auth)(?:\/|$)/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}

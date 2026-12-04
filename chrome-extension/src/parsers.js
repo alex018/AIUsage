@@ -143,22 +143,34 @@ export function parseGemini(root, now = Date.now()) {
     const percent = raw.match(percentPattern);
     if (!percent) return;
     const used = percent[2] ? 100 - Number(percent[1]) : Number(percent[1]);
-    const resetLine = raw.split("\n").map(line => line.trim()).find(line => /reset/i.test(line)) || "";
+    const resetLine = raw.split("\n").map(line => line.trim()).find(line => /reset|refresh/i.test(line)) || "";
     const resetsAt = parseReset(resetLine, now);
     meters.push(meter(label, used, resetsAt, label === "Weekly" ? 604800000 : 18000000));
     if (!resetsAt && resetLine) notes.push(`${label}: ${resetLine}`);
   };
   const lines = String(root.page || "").split("\n").map(line => line.trim()).filter(Boolean);
-  const current = lines.findIndex(line => /^current(?:\s+(?:usage|limit))?$/i.test(line));
-  const weekly = lines.findIndex(line => /^weekly(?:\s+(?:usage|limit))?$/i.test(line));
-  const section = (start, other) => start >= 0 ? lines.slice(start, other > start ? other : undefined).join("\n") : "";
+  let current = lines.findIndex(line => /^(?:current|5[- ]hour|session)(?:\s+(?:usage|limit))?(?:\s+info)?$/i.test(line));
+  let weekly = lines.findIndex(line => /^weekly(?:\s+(?:usage|limit))?(?:\s+info)?$/i.test(line));
+  if (current < 0) current = lines.findIndex(line => /\b(?:current|5[- ]hour)\s+(?:usage|limit)\b/i.test(line));
+  if (weekly < 0) weekly = lines.findIndex(line => /\bweekly\s+(?:usage|limit)\b/i.test(line));
+  const section = (start, other) => start >= 0
+    ? lines.slice(start, Math.min(other > start ? other : lines.length, start + 10)).join("\n") : "";
   // Fall back independently so a single missing data-test-id does not hide the other window.
   add("5-hour", root.cur || section(current, weekly));
   add("Weekly", root.wk || section(weekly, current));
+  if (!meters.length && /usage limits/i.test(root.page || "")) {
+    const indices = lines.map((line, index) => percentPattern.test(line) ? index : -1).filter(index => index >= 0).slice(0, 2);
+    indices.forEach((index, position) => {
+      add(position === 0 ? "5-hour" : "Weekly", lines.slice(Math.max(0, index - 2), Math.min(lines.length, index + 4)).join("\n"));
+    });
+  }
   if (!meters.length) throw new Error("Could not find Gemini usage limits. Open its usage page and check your plan or page language (English).");
   const titleAt = lines.findIndex(line => /usage limits/i.test(line));
-  const plan = lines.slice(Math.max(0, titleAt + 1), Math.max(0, titleAt + 1) + 2).find(line => /^(PLUS|PRO|ULTRA|FREE)$/.test(line));
-  return snapshot("gemini", title(plan?.toLowerCase()), meters, notes, now);
+  const rawPlan = lines.slice(Math.max(0, titleAt + 1), Math.max(0, titleAt + 1) + 3)
+    .find(line => /^(?:GOOGLE\s+)?(?:AI\s+)?(?:PLUS|PRO|ULTRA|ADVANCED|FREE)$/i.test(line));
+  const cleanPlan = rawPlan?.replace(/^google\s+/i, "");
+  const plan = cleanPlan ? (/^ai\s+/i.test(cleanPlan) ? `AI ${title(cleanPlan.slice(3).toLowerCase())}` : title(cleanPlan.toLowerCase())) : null;
+  return snapshot("gemini", plan, meters, notes, now);
 }
 
 // Antigravity Settings > Models & Usage (seen December 2026): "Gemini Models" and "Claude and GPT models", each with
@@ -174,7 +186,12 @@ export function parseAntigravity(root, now = Date.now()) {
     else if (/^claude (and|&) gpt/.test(lower) || lower.startsWith("claude models")) group = "Claude";
     else if (group && lower.includes("limit remaining")) {
       const weekly = lower.includes("week");
-      const block = lines.slice(index + 1, index + 4);
+      const block = [line];
+      for (let i = index + 1; i < Math.min(lines.length, index + 6); i++) {
+        const next = lines[i].toLowerCase();
+        if (next.includes("limit remaining") || next.startsWith("gemini models") || /^claude (and|&) gpt/.test(next) || next.startsWith("claude models")) break;
+        block.push(lines[i]);
+      }
       const left = block.map(item => item.match(/(\d+(?:\.\d+)?)\s*%/)).find(Boolean);
       if (!left) return;
       const resetLine = block.find(item => /refresh|reset/i.test(item)) || "";
@@ -183,7 +200,9 @@ export function parseAntigravity(root, now = Date.now()) {
     }
   });
   if (!meters.length) throw new Error("Could not find Antigravity usage limits. Open Settings > Models in Antigravity and check you are signed in.");
-  const plan = lines.find(line => /^your plan:/i.test(line))?.replace(/^your plan:\s*/i, "").replace(/^google\s+/i, "") || null;
+  const planIndex = lines.findIndex(line => /^your plan:/i.test(line));
+  const rawPlan = planIndex >= 0 ? (lines[planIndex].replace(/^your plan:\s*/i, "") || lines[planIndex + 1] || "") : "";
+  const plan = rawPlan.replace(/^google\s+/i, "").trim() || null;
   return snapshot("antigravity", plan, meters, [], now);
 }
 

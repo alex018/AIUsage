@@ -136,3 +136,29 @@ test("Antigravity reads both pools from Settings > Models and turns 'remaining' 
   ]);
   assert.throws(() => parseAntigravity({ page: "Welcome to Antigravity\nSign in" }, 0), /Antigravity usage limits/);
 });
+
+test("Antigravity 100% remaining limit without refresh prose does not steal the next limit's reset time", () => {
+  const page = [
+    "Models & Usage", "Your plan:", "Google AI Pro",
+    "Claude and GPT models",
+    "Five Hour Limit Remaining", "You have not used any of your 5-hour limit.", "100%",
+    "Weekly Limit Remaining", "You have used some of your weekly limit, it will fully refresh in 5 days, 14 hours.", "97%",
+  ].join("\n");
+  const result = parseAntigravity({ page }, now);
+  assert.equal(result.plan, "AI Pro");
+  assert.deepEqual(result.meters.map(m => [m.label, m.percent, m.resetsAtMs]), [
+    ["5-hour", 0, null],
+    ["Weekly", 3, now + (5 * 24 + 14) * hour],
+  ]);
+});
+
+test("Gemini parses inline info icon headings and AI Pro plan badges", () => {
+  const result = parseGemini({
+    page: "Usage limits\nGOOGLE AI PRO\nCurrent usage info\n1% used\nResets in 3 hr 7 min\nWeekly limit info\nResets in 4 days 14 hours\n4% used",
+  }, now);
+  assert.equal(result.plan, "AI Pro");
+  assert.deepEqual(result.meters.map(m => [m.label, m.percent, m.resetsAtMs]), [
+    ["5-hour", 1, now + 187 * 60000],
+    ["Weekly", 4, now + (4 * 24 + 14) * hour],
+  ]);
+});

@@ -214,3 +214,29 @@ test("Antigravity shows both pools, each with its 5-hour and weekly limit, and f
     assert.ok(ui.doc.querySelector(".services").classList.contains("many"));
   } finally { ui.cleanup(); }
 });
+
+test("Antigravity 0% used without reset timestamp says Full limit available, and Connected 3-service view uses compact fit", async () => {
+  const pools = { provider: "antigravity", plan: "AI Pro", fetchedAtMs: now, notes: [], meters: [
+    { label: "5-hour", percent: 30, resetsAtMs: now + 9240000, windowMs: 18000000, group: "Gemini" },
+    { label: "Weekly", percent: 22, resetsAtMs: now + 4 * 86400000, windowMs: 604800000, group: "Gemini" },
+    { label: "5-hour", percent: 0, resetsAtMs: null, windowMs: 18000000, group: "Claude" },
+    { label: "Weekly", percent: 3, resetsAtMs: now + 5 * 86400000, windowMs: 604800000, group: "Claude" },
+  ] };
+  const ui = await setup({
+    codex: { enabled: true, snapshot: snapshot({ provider: "codex" }), lastAttemptMs: now - 120_000 },
+    gemini: { enabled: true, snapshot: snapshot({ provider: "gemini" }), lastAttemptMs: now - 120_000 },
+    antigravity: { enabled: true, snapshot: pools, error: "Previous timeout", lastAttemptMs: now - 120_000 },
+  });
+  try {
+    // Healthy readings (< 5 min old) are not re-fetched on popup open; errored readings (> 1 min old) retry.
+    const refreshed = ui.messages.filter(m => m.type === "refresh").map(m => m.id);
+    assert.deepEqual(refreshed, ["antigravity"]);
+    const card = ui.doc.querySelector(".service-card.antigravity");
+    assert.match(card.textContent, /Full limit available/);
+    assert.doesNotMatch(card.textContent, /Reset time unavailable/);
+    await ui.click('[data-action="filter"][data-id="connected"]');
+    assert.equal(ui.doc.querySelectorAll(".service-card").length, 3);
+    // 3 cards including 2-pool Antigravity = 4 limit rows, so compact .many layout stays active.
+    assert.ok(ui.doc.querySelector(".services").classList.contains("many"));
+  } finally { ui.cleanup(); }
+});
