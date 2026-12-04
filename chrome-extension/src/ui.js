@@ -38,7 +38,7 @@ function renderProvider(provider, state, now, look, dashboard) {
   const statusLabel = refreshing ? "Refreshing" : saved ? "Saved reading" : state.error ? (state.needsSignIn ? "Sign in needed" : "Refresh failed") : expired ? "Refresh needed" : state.enabled
     ? (snapshot ? STATUS[status]?.label || "Connected" : "Not synced") : "Not connected";
   const menu = state.enabled ? `<details class="service-menu"><summary aria-label="Manage ${provider.name}" title="Manage ${provider.name}">•••</summary><div class="menu-items">
-    ${button("open", provider.id, "Open usage page")}${button("refresh", provider.id, "Refresh usage")}${!dashboard ? button("expand", provider.id, "View full dashboard") : ""}${button("disconnect", provider.id, "Disconnect", "text-button danger")}
+    ${button("open", provider.id, "Open usage page")}${button("refresh", provider.id, "Refresh usage")}${state.debug ? button("copy-debug", provider.id, "Copy debug info") : ""}${!dashboard ? button("expand", provider.id, "View full dashboard") : ""}${button("disconnect", provider.id, "Disconnect", "text-button danger")}
     <p>Disconnect clears saved usage.<br>Your website sign-in stays active.</p></div></details>` : "";
   const pick = list => {
     const primary = list.filter(meter => !meter.label.startsWith("Code review") && (meter.windowMs === 18000000 || meter.label === "Weekly"));
@@ -136,6 +136,13 @@ export async function mountApp(bridge) {
     if (action === "filter") { filter = id; draw(); return; }
     if (action === "choose-looks") { choosingLook = true; draw(); root.querySelector('[data-action="close-looks"]').focus(); return; }
     if (action === "close-looks") { choosingLook = false; draw(); root.querySelector('[data-action="choose-looks"]').focus(); return; }
+    if (action === "copy-debug") {
+      // Addresses and states only (see page-fetch.js); no usage numbers' sources, cookies or tokens.
+      try { await navigator.clipboard.writeText(JSON.stringify(data.providers[id]?.debug || {}, null, 1)); notice = "Debug info copied. Paste it to Claude."; }
+      catch { notice = "Could not copy. Select and copy it from the dashboard instead."; }
+      draw();
+      return;
+    }
     try {
       notice = "";
       if (action === "expand") { await bridge.expand(); return; }
