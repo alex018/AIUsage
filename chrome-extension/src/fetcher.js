@@ -39,7 +39,7 @@ export function createFetcher(api) {
   return {
     ownedTabs,
     async fetch(provider) {
-      let created;
+      let created, createdWindow;
       try {
         const pattern = provider.id === "antigravity" ? `${provider.origin}/remote*` : `${provider.origin}/*`;
         const tabs = (await api.tabs.query({ url: pattern })).filter(tab =>
@@ -68,7 +68,22 @@ export function createFetcher(api) {
             if (provider.id !== "antigravity" && provider.id !== "gemini" && result.status === 404) return result;
           } catch { /* Stale or navigating tab; fall back to a fresh temporary tab. */ }
         }
-        tab = await api.tabs.create({ url: provider.startUrl, active: false });
+        if (provider.id === "antigravity" && api.windows?.create) {
+          // Antigravity does not load at all in a background tab (it waits until its page is visible).
+          // Open it in a small unfocused window in the corner of the current window; it closes when done.
+          const base = await api.windows.getLastFocused?.().catch(() => null);
+          const width = 420, height = 560;
+          const options = { url: provider.startUrl, type: "popup", focused: false, width, height };
+          if (base && Number.isFinite(base.left) && Number.isFinite(base.width)) {
+            options.left = Math.max(0, base.left + base.width - width - 16);
+            options.top = Math.max(0, base.top + base.height - height - 16);
+          }
+          const win = await api.windows.create(options);
+          createdWindow = win.id;
+          tab = win.tabs?.[0] || (await api.tabs.query({ windowId: win.id }))[0];
+        } else {
+          tab = await api.tabs.create({ url: provider.startUrl, active: false });
+        }
         created = tab.id;
         ownedTabs.add(created);
         const deadline = Date.now() + (provider.id === "antigravity" ? 28_000 : 22_000);
@@ -84,6 +99,15 @@ export function createFetcher(api) {
         }
         return { status: 0 };
       } finally {
+        if (createdWindow !== undefined) {
+          // Close the helper window unless the user has started using it.
+          try {
+            const win = await api.windows.get(createdWindow, { populate: true });
+            if (!win.focused && (win.tabs || []).every(tab => onSite(tab, provider))) await api.windows.remove(createdWindow);
+          } catch { /* Already closed by the user. */ }
+          if (created !== undefined) ownedTabs.delete(created);
+          created = undefined;
+        }
         if (created !== undefined) {
           // Never close a temporary tab the user has since selected, navigated off-site or pinned.
           try {
