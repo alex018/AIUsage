@@ -56,7 +56,9 @@ export function createFetcher(api) {
           const results = await api.scripting.executeScript({
             target: { tabId: target.id }, world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args: [provider.id],
           });
-          return results[0]?.result || { status: 0 };
+          const result = results[0]?.result || { status: 0 };
+          if (result.debug) result.debug.tab = created === undefined ? "reused tab" : "new background tab";
+          return result;
         };
         if (tab) {
           try {
