@@ -132,3 +132,29 @@ test("Antigravity reader waits for percentages inside Limit Remaining blocks rat
     else globalThis.document = originalDocument;
   }
 });
+
+test("Antigravity reader does not return 401 on the pre-hydration Sign in shell while still loading", async () => {
+  const originalDocument = globalThis.document;
+  let reads = 0;
+  globalThis.document = {
+    title: "Google Antigravity",
+    get readyState() { return reads < 2 ? "interactive" : "complete"; },
+    body: {
+      get innerText() {
+        reads++;
+        return reads < 2
+          ? "Google Antigravity Sign in"
+          : "Models & Usage\nGemini Models\nFive Hour Limit Remaining\n94%\nClaude and GPT models\nWeekly Limit Remaining\n97%";
+      },
+    },
+  };
+  try {
+    const result = await inPage("https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models", () => {}, () => readUsageInPage("antigravity"));
+    assert.equal(result.status, 200);
+    assert.match(result.body.page, /94%/);
+    assert.match(result.body.page, /97%/);
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  }
+});

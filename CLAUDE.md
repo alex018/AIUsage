@@ -50,7 +50,7 @@ Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; 
 - `src/fetcher.js` reuses service tabs or opens temporary inactive tabs; never navigate or close a user's existing tab.
   Antigravity only reuses a tab already on Settings > Models, never a working session tab.
   Antigravity does not load in background tabs (it waits until visible) and its numbers exist only while Settings > Models
-  is open (the app remembers a closed panel). So it gets a small unfocused popup window that closes after reading,
+  is open (the app remembers a closed panel). So it opens a visible focused popup window and leaves it open for reuse,
   `page-fetch.js` opens Settings > Models by accessible name, and `antigravity-hook.js` (MAIN world, document_start)
   keeps a copy of the `GetUserQuotaSummary` answer on `<html data-aiusage-quota>` (listen only; never called by us).
 - `src/parsers.js` and `src/pace.js` port the Android parsers and pace rules. Keep both platforms aligned on API changes.

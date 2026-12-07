@@ -28,7 +28,7 @@ export function createFetcher(api) {
         // Explicit sign-in URLs fail fast; silent Google OAuth redirects (where Chrome omits
         // tab.url without host permission) and initial about:blank commits get a brief window.
         if (tab.url && tab.url !== "about:blank") return tab;
-        if (++offSitePolls >= 8) return tab;
+        if (++offSitePolls >= 16) return tab;
       } else {
         offSitePolls = 0;
       }
@@ -41,8 +41,7 @@ export function createFetcher(api) {
     async fetch(provider) {
       let created, createdWindow;
       try {
-        const pattern = provider.id === "antigravity" ? `${provider.origin}/remote*` : `${provider.origin}/*`;
-        const tabs = (await api.tabs.query({ url: pattern })).filter(tab =>
+        const tabs = (await api.tabs.query({ url: `${provider.origin}/*` })).filter(tab =>
           onSite(tab, provider) && !tab.discarded && !tab.frozen && !tab.incognito && isReusableTabUrl(tab.url, provider));
         const score = tab => (tab.url === provider.usageUrl || (provider.id === "gemini" && isReusableTabUrl(tab.url, provider)) ? 100 : 0)
           + (tab.active ? 20 : 0) + (tab.status === "complete" ? 10 : 0);
@@ -51,29 +50,29 @@ export function createFetcher(api) {
         for (const candidate of tabs) {
           if (await ready(candidate, provider)) { tab = candidate; break; }
         }
-        const readTab = async target => {
+        const readTab = async (target, reused = false) => {
           if (!target.url || new URL(target.url).origin !== provider.origin) return { status: 401 };
           const results = await api.scripting.executeScript({
-            target: { tabId: target.id }, world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args: [provider.id],
+            target: { tabId: target.id }, world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args: [provider.id, reused],
           });
           const result = results[0]?.result || { status: 0 };
-          if (result.debug) result.debug.tab = created === undefined ? "reused tab" : "new background tab";
+          if (result.debug) result.debug.tab = created === undefined ? "reused tab" : createdWindow !== undefined ? "new window" : "new background tab";
           return result;
         };
         if (tab) {
           try {
-            const result = await readTab(tab);
-            // Reused DOM-scraped tabs can be stale (e.g. closed Antigravity Settings modal); fall back to a fresh tab.
+            const result = await readTab(tab, true);
+            // Reused DOM-scraped tabs can be stale (e.g. closed Antigravity Settings modal); fall back to a fresh window/tab.
             if (result.status !== 404 && result.status !== 0) return result;
             if (provider.id !== "antigravity" && provider.id !== "gemini" && result.status === 404) return result;
-          } catch { /* Stale or navigating tab; fall back to a fresh temporary tab. */ }
+          } catch { /* Stale or navigating tab; fall back to a fresh temporary window/tab. */ }
         }
         if (provider.id === "antigravity" && api.windows?.create) {
-          // Antigravity does not load at all in a background tab (it waits until its page is visible).
-          // Open it in a small unfocused window in the corner of the current window; it closes when done.
+          // Antigravity does not load in hidden/occluded background tabs. Open a visible focused window
+          // and leave it open so it finishes loading cleanly and can be reused on later refreshes.
           const base = await api.windows.getLastFocused?.().catch(() => null);
-          const width = 420, height = 560;
-          const options = { url: provider.startUrl, type: "popup", focused: false, width, height };
+          const width = 960, height = 720;
+          const options = { url: provider.startUrl, type: "popup", focused: true, width, height };
           if (base && Number.isFinite(base.left) && Number.isFinite(base.width)) {
             options.left = Math.max(0, base.left + base.width - width - 16);
             options.top = Math.max(0, base.top + base.height - height - 16);
@@ -90,7 +89,7 @@ export function createFetcher(api) {
         for (let attempt = 0; attempt < 2; attempt++) {
           tab = await waitForPage(tab.id, provider, deadline);
           try {
-            const result = await readTab(tab);
+            const result = await readTab(tab, false);
             if (result.status !== 0 || attempt === 1 || Date.now() >= deadline - 1_000) return result;
           } catch (error) {
             if (attempt === 1 || Date.now() >= deadline - 1_000) throw error;
@@ -100,11 +99,7 @@ export function createFetcher(api) {
         return { status: 0 };
       } finally {
         if (createdWindow !== undefined) {
-          // Close the helper window unless the user has started using it.
-          try {
-            const win = await api.windows.get(createdWindow, { populate: true });
-            if (!win.focused && (win.tabs || []).every(tab => onSite(tab, provider))) await api.windows.remove(createdWindow);
-          } catch { /* Already closed by the user. */ }
+          // Keep the Antigravity window open; future refreshes reuse it directly.
           if (created !== undefined) ownedTabs.delete(created);
           created = undefined;
         }
