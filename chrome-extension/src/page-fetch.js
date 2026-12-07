@@ -1,7 +1,7 @@
 // Serialized by chrome.scripting: keep this function self-contained. Requests execute
 // in an isolated content-script world on the real site, with its first-party cookies.
 // The ChatGPT website token stays here; it is never returned or saved by AIUsage.
-export async function readUsageInPage(id) {
+export async function readUsageInPage(id, reused = false) {
   const expected = { claude: "https://claude.ai", codex: "https://chatgpt.com", gemini: "https://gemini.google.com", antigravity: "https://antigravity.google.com" }[id];
   if (location.origin !== expected) return { status: 401 };
   const controller = new AbortController();
@@ -127,9 +127,9 @@ export async function readUsageInPage(id) {
         };
       };
       // The Models & Usage panel draws itself after the app loads; wait for its "Limit Remaining" rows.
-      const deadline = Date.now() + 25_000;
+      const deadline = Date.now() + (reused ? 4_000 : 25_000);
       const started = Date.now();
-      let previous = "", stable = 0, lastClickAt = 0;
+      let previous = "", stable = 0, stableSince = 0, lastClickAt = 0, completeAt = 0;
       const sliceUsage = text => {
         const at = text.search(/models\s*&\s*usage/i);
         const anchor = at >= 0 ? at : text.search(/your plan:|gemini models|claude (?:and|&) gpt/i);
@@ -170,13 +170,22 @@ export async function readUsageInPage(id) {
         if (ready > 0 && hasBothPools && ready === headings) {
           return { status: 200, body: { page: sliced, rpc: captured()?.text || null }, debug: diagnostics() };
         }
-        stable = ready > 0 && sliced === previous ? stable + 1 : 0;
-        if (stable >= 3) {
+        if (ready > 0 && sliced === previous) {
+          stable++;
+          if (!stableSince) stableSince = Date.now();
+        } else {
+          stable = 0;
+          stableSince = 0;
+        }
+        if (stable >= 3 && Date.now() - stableSince >= 1_500) {
           return { status: 200, body: { page: sliced, rpc: captured()?.text || null }, debug: diagnostics() };
         }
+        if (!completeAt && (!document.readyState || document.readyState === "complete")) completeAt = Date.now();
         const elapsed = Date.now() - started;
-        if (elapsed > 3_500 && /\bsign in\b/i.test(fullPage) && !/settings|models|limit remaining/i.test(fullPage)
-          && (/welcome to antigravity|sign in with google|get started/i.test(fullPage) || fullPage.length < 600)) {
+        const completeElapsed = completeAt ? Date.now() - completeAt : 0;
+        if (completeAt && /\bsign in\b/i.test(fullPage) && !/settings|models|limit remaining/i.test(fullPage)
+          && ((completeElapsed > 5_000 && /welcome to antigravity|sign in with google|get started/i.test(fullPage))
+            || (completeElapsed > 10_000 && fullPage.length < 600))) {
           return { status: 401 };
         }
         // If settings opened on another screen (or stayed closed), open Models (reads only; changes nothing).

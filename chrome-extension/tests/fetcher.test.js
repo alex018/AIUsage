@@ -149,30 +149,60 @@ test("fetcher survives a transient OAuth redirect before settling back on Antigr
   assert.equal(scripts, 2);
 });
 
-test("Antigravity opens a small unfocused window (it does not load in background tabs) and closes it after reading", async () => {
+test("Antigravity opens a focused popup window (it does not load in background tabs) and leaves it open", async () => {
   const antigravity = PROVIDERS.find(provider => provider.id === "antigravity");
-  const calls = { windows: [], removedWindows: [] };
+  const calls = { windows: [], removedWindows: [], removedTabs: [], reads: [] };
   const tab = { id: 200, windowId: 9, status: "complete", url: antigravity.startUrl, active: true };
   const api = {
-    tabs: { async query() { return []; }, async get() { return tab; }, async create() { throw new Error("no background tab"); }, async remove() {} },
+    tabs: { async query() { return []; }, async get() { return tab; }, async create() { throw new Error("no background tab"); }, async remove(id) { calls.removedTabs.push(id); } },
     windows: {
       async getLastFocused() { return { left: 0, top: 0, width: 1600, height: 900 }; },
       async create(options) { calls.windows.push(options); return { id: 9, tabs: [tab] }; },
-      async get() { return { id: 9, focused: false, tabs: [tab] }; },
+      async get() { return { id: 9, focused: true, tabs: [tab] }; },
       async remove(id) { calls.removedWindows.push(id); },
     },
     scripting: {
       async executeScript(options) {
-        if (options.args?.[0] === "antigravity") return [{ result: { status: 200, body: { page: "x" } } }];
+        if (options.args?.[0] === "antigravity") {
+          calls.reads.push(options);
+          return [{ result: { status: 200, body: { page: "x" }, debug: {} } }];
+        }
         return [{ result: { origin: antigravity.origin, ready: true } }];
       },
     },
   };
   const result = await createFetcher(api).fetch(antigravity);
   assert.equal(result.status, 200);
+  assert.equal(result.debug.tab, "new window");
   assert.equal(calls.windows.length, 1);
-  assert.equal(calls.windows[0].focused, false);
+  assert.equal(calls.windows[0].focused, true);
   assert.equal(calls.windows[0].type, "popup");
-  assert.equal(calls.windows[0].left, 1600 - 420 - 16);
-  assert.deepEqual(calls.removedWindows, [9]);
+  assert.equal(calls.windows[0].left, 1600 - 960 - 16);
+  assert.deepEqual(calls.reads[0].args, ["antigravity", false]);
+  assert.deepEqual(calls.removedWindows, []);
+  assert.deepEqual(calls.removedTabs, []);
+});
+
+test("Antigravity queries all origin tabs so multi-account /u/N/remote Settings > Models tabs can be reused", async () => {
+  const antigravity = PROVIDERS.find(provider => provider.id === "antigravity");
+  const queries = [], reads = [];
+  const existing = { id: 601, url: "https://antigravity.google.com/u/0/remote?settingsOpen=true&settingsScreen=Models", status: "complete", active: false };
+  const api = {
+    windows: { async create() { throw new Error("should reuse existing window/tab"); } },
+    tabs: {
+      async query(filter) { queries.push(filter); return [existing]; },
+      async get() { return existing; },
+      async remove() { throw new Error("must not close reused tab"); },
+    },
+    scripting: {
+      async executeScript(options) {
+        reads.push(options);
+        return [{ result: { status: 200, body: { page: "ok" } } }];
+      },
+    },
+  };
+  const result = await createFetcher(api).fetch(antigravity);
+  assert.equal(result.status, 200);
+  assert.deepEqual(queries, [{ url: "https://antigravity.google.com/*" }]);
+  assert.deepEqual(reads[0].args, ["antigravity", true]);
 });
