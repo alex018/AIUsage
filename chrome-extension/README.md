@@ -34,9 +34,10 @@ appearance. Reopen the popup after reloading and check the version in its footer
 
 - Connected services refresh every 15 minutes while Chrome is running. Chrome may delay background work while
   sleeping or busy. Opening the popup retries readings last attempted more than a minute ago.
-- A refresh reuses a matching service tab when possible. Otherwise it briefly opens an inactive tab on the real
-  website and closes it when finished. Gemini needs its rendered `/usage` page, and Antigravity its Settings > Models page (a tab you are working in is never used). Your existing tabs are not navigated
-  or closed. Temporary tabs you select, pin or navigate are left open.
+- A refresh usually reuses a matching service tab or briefly opens an inactive tab. Gemini needs its rendered
+  `/usage` page. Antigravity opens a temporary Settings > Models window without taking keyboard focus and closes
+  it after the attempt. Pinning the quota tab or navigating away leaves it open. For other services, selecting a
+  temporary tab also leaves it open.
 - Claude prefers its real usage page and skips public artifact, sign-in and frozen tabs. The extension can read a
   usable document while unrelated resources are still loading, so an endless tab spinner does not block usage.
 - If a website asks you to sign in or complete a browser check, open its usage page yourself and then refresh.

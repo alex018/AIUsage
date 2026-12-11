@@ -1,7 +1,7 @@
 // Serialized by chrome.scripting: keep this function self-contained. Requests execute
 // in an isolated content-script world on the real site, with its first-party cookies.
 // The ChatGPT website token stays here; it is never returned or saved by AIUsage.
-export async function readUsageInPage(id, reused = false) {
+export async function readUsageInPage(id) {
   const expected = { claude: "https://claude.ai", codex: "https://chatgpt.com", gemini: "https://gemini.google.com", antigravity: "https://antigravity.google.com" }[id];
   if (location.origin !== expected) return { status: 401 };
   const controller = new AbortController();
@@ -127,7 +127,7 @@ export async function readUsageInPage(id, reused = false) {
         };
       };
       // The Models & Usage panel draws itself after the app loads; wait for its "Limit Remaining" rows.
-      const deadline = Date.now() + (reused ? 4_000 : 25_000);
+      const deadline = Date.now() + 25_000;
       const started = Date.now();
       let previous = "", stable = 0, stableSince = 0, lastClickAt = 0, completeAt = 0;
       const sliceUsage = text => {
