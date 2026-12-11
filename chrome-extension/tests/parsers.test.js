@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseAntigravity, parseAntigravityRpc, parseClaude, parseCodex, parseGemini, parseReset, timestamp } from "../src/parsers.js";
+import { parseAntigravity, parseClaude, parseCodex, parseGemini, parseReset, timestamp } from "../src/parsers.js";
 import { assess, paceStatus, worstMeter, duration } from "../src/pace.js";
 
 const now = new Date(2026, 10, 21, 12, 0).getTime();
@@ -163,19 +163,12 @@ test("Gemini parses inline info icon headings and AI Pro plan badges", () => {
   ]);
 });
 
-test("Antigravity: a 100% row without a refresh line still counts; the captured answer is a fallback", () => {
+test("Antigravity: a 100% row without a refresh line still counts", () => {
   const page = ["Models & Usage", "Gemini Models", "Weekly Limit Remaining", "You have used some of your weekly limit, it will fully refresh in 4 days, 3 hours.", "61%",
     "Five Hour Limit Remaining", "96%", "Claude and GPT models", "Weekly Limit Remaining", "93%", "Five Hour Limit Remaining", "100%"].join("\n");
   const s = parseAntigravity({ page }, 0);
   assert.deepEqual(s.meters.map(m => [m.group, m.label, m.percent, m.resetsAtMs]), [
     ["Gemini", "Weekly", 39, (4 * 24 + 3) * 3600000], ["Gemini", "5-hour", 4, null],
     ["Claude", "Weekly", 7, null], ["Claude", "5-hour", 0, null]]);
-  // No panel text, but a named JSON answer was captured.
-  const rpc = JSON.stringify({ groups: [
-    { name: "Gemini models", weekly: { remainingFraction: 0.61, resetTime: "1970-01-05T03:00:00Z" }, fiveHour: { remainingFraction: 0.96 } },
-    { name: "Claude and GPT models", weekly: { remainingFraction: 0.93 }, fiveHour: { remainingFraction: 1 } } ] });
-  const fromRpc = parseAntigravity({ page: "", rpc }, 0);
-  assert.deepEqual(fromRpc.meters.map(m => [m.group, m.label, Math.round(m.percent)]), [
-    ["Gemini", "5-hour", 4], ["Gemini", "Weekly", 39], ["Claude", "5-hour", 0], ["Claude", "Weekly", 7]]);
-  assert.equal(parseAntigravityRpc("not json"), null);
+
 });

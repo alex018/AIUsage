@@ -59,14 +59,14 @@ export function createController(api, fetchUsage, now = Date.now) {
       let update;
       try {
         const result = await fetchUsage(provider);
-        const debug = result.debug ? { ...result.debug, status: result.status, at: new Date(now()).toISOString() } : undefined;
+        const debug = { status: result.status, at: new Date(now()).toISOString() };
         if (result.status !== 200) {
-          update = { error: responseError(result.status), needsSignIn: result.status === 401, ...(debug ? { debug } : {}) };
+          update = { error: responseError(result.status), needsSignIn: result.status === 401, debug };
           // Do not show an old account's readings after detecting sign-out.
           if (result.status === 401) update.snapshot = null;
         } else {
           const snapshot = parseUsage(id, result.body, now());
-          update = { snapshot, error: null, needsSignIn: false, ...(debug ? { debug } : {}) };
+          update = { snapshot, error: null, needsSignIn: false, debug };
         }
       } catch (error) {
         update = { error: error instanceof SyntaxError
@@ -99,6 +99,17 @@ export function createController(api, fetchUsage, now = Date.now) {
   }
   async function setup() {
     await api.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    const all = await state();
+    await Promise.all(PROVIDERS.filter(({ id }) => all[id].debug &&
+      Object.keys(all[id].debug).some(key => key !== "status" && key !== "at")).map(({ id }) =>
+      mutate(id, value => {
+        const { debug, ...rest } = value;
+        if (!debug) return null;
+        const { status, at } = debug;
+        return Number.isInteger(status) && typeof at === "string" && Number.isFinite(Date.parse(at))
+          ? { ...rest, debug: { status, at: new Date(at).toISOString() } }
+          : rest;
+      })));
     if (!(await api.alarms.get(ALARM))) await api.alarms.create(ALARM, { periodInMinutes: REFRESH_MINUTES });
     await badge();
   }

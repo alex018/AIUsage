@@ -97,35 +97,6 @@ export async function readUsageInPage(id) {
       return { status: 404 };
     }
     if (id === "antigravity") {
-      // Debug aid: which web addresses the page called (no query values, no bodies), whether Chrome treats the
-      // tab as hidden, and the usage-like lines seen. Used to find the data call behind the Models & Usage panel.
-      // The quota answer captured by antigravity-hook.js (MAIN world), if the app asked for it in this page.
-      const captured = () => {
-        try { return JSON.parse(document.documentElement.getAttribute("data-aiusage-quota") || "null"); } catch { return null; }
-      };
-      const diagnostics = () => {
-        const text = document.body?.innerText || "";
-        const rpc = captured();
-        const calls = (performance.getEntriesByType?.("resource") || [])
-          .filter(entry => entry.initiatorType !== "img" && entry.initiatorType !== "css" && entry.initiatorType !== "link")
-          .map(entry => {
-            try {
-              const url = new URL(entry.name);
-              const keys = [...url.searchParams.keys()];
-              return `${entry.initiatorType} ${url.origin}${url.pathname}${keys.length ? ` ?${keys.join("&")}` : ""}`;
-            } catch { return entry.initiatorType; }
-          })
-          .filter((value, index, all) => all.indexOf(value) === index && !/\.(?:js|css|woff2?|png|svg|ico)$/i.test(value))
-          .slice(-80);
-        return {
-          visibility: document.visibilityState, focused: document.hasFocus?.() ?? null, url: location.pathname + location.search,
-          textLength: text.length,
-          lines: text.split("\n").map(line => line.trim()).filter(line => /limit|usage|models|plan|refresh|%/i.test(line)).slice(0, 16),
-          calls,
-          rpc: rpc ? { at: new Date(rpc.at).toISOString(), url: rpc.url,
-            sample: String(rpc.text).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]").slice(0, 4000) } : null,
-        };
-      };
       // The Models & Usage panel draws itself after the app loads; wait for its "Limit Remaining" rows.
       const deadline = Date.now() + 25_000;
       const started = Date.now();
@@ -134,7 +105,7 @@ export async function readUsageInPage(id) {
         const at = text.search(/models\s*&\s*usage/i);
         const anchor = at >= 0 ? at : text.search(/your plan:|gemini models|claude (?:and|&) gpt/i);
         const fallback = text.toLowerCase().lastIndexOf("limit remaining");
-        const start = anchor >= 0 ? Math.max(0, anchor - 200) : fallback >= 0 ? Math.max(0, fallback - 2000) : 0;
+        const start = anchor >= 0 ? anchor : fallback >= 0 ? Math.max(0, fallback - 2000) : 0;
         return text.slice(start, start + 12_000);
       };
       const inspectLimits = text => {
@@ -168,7 +139,7 @@ export async function readUsageInPage(id) {
         const { headings, ready } = inspectLimits(sliced);
         const hasBothPools = /gemini models/i.test(sliced) && /claude (?:and|&) gpt|claude models/i.test(sliced);
         if (ready > 0 && hasBothPools && ready === headings) {
-          return { status: 200, body: { page: sliced, rpc: captured()?.text || null }, debug: diagnostics() };
+          return { status: 200, body: { page: sliced } };
         }
         if (ready > 0 && sliced === previous) {
           stable++;
@@ -178,7 +149,7 @@ export async function readUsageInPage(id) {
           stableSince = 0;
         }
         if (stable >= 3 && Date.now() - stableSince >= 1_500) {
-          return { status: 200, body: { page: sliced, rpc: captured()?.text || null }, debug: diagnostics() };
+          return { status: 200, body: { page: sliced } };
         }
         if (!completeAt && (!document.readyState || document.readyState === "complete")) completeAt = Date.now();
         const elapsed = Date.now() - started;
@@ -206,10 +177,9 @@ export async function readUsageInPage(id) {
       }
       const finalSlice = sliceUsage(document.body?.innerText || "");
       if (inspectLimits(finalSlice).ready > 0) {
-        return { status: 200, body: { page: finalSlice, rpc: captured()?.text || null }, debug: diagnostics() };
+        return { status: 200, body: { page: finalSlice } };
       }
-      if (captured()?.text) return { status: 200, body: { page: finalSlice, rpc: captured().text }, debug: diagnostics() };
-      return { status: 404, debug: diagnostics() };
+      return { status: 404 };
     }
     return { status: 422 };
   } catch (error) {

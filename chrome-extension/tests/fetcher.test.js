@@ -120,7 +120,7 @@ function mockAntigravity(userTabs = []) {
       async executeScript(options) {
         if (options.args?.[0] === "antigravity") {
           calls.reads.push(options);
-          return [{ result: { status: 200, body: { page: "old usage" }, debug: {} } }];
+          return [{ result: { status: 200, body: { page: "old usage" } } }];
         }
         return [{ documentId: "original", result: { origin: antigravity.origin, ready: true } }];
       },
@@ -136,7 +136,6 @@ test("Antigravity opens a dedicated unfocused popup and keeps the account from a
   ]);
   const result = await createFetcher(api).fetch(antigravity);
   assert.equal(result.status, 200);
-  assert.equal(result.debug.tab, "new window");
   assert.equal(calls.windows.length, 1);
   assert.equal(new URL(calls.windows[0].url).pathname, "/u/3/remote");
   assert.equal(calls.windows[0].focused, false);

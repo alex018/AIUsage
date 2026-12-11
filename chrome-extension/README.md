@@ -60,7 +60,7 @@ headings and reset times. A free or unsupported plan may not expose subscription
   Chrome may show its normal website sign-in redirects when opening those sites.
 - No passwords, cookie values, CLI credentials, conversation contents or account tokens are stored by the extension.
   ChatGPT's website session token is used transiently inside its tab to request usage and never leaves that tab's code.
-- Only normalized percentages, reset dates, plan labels, credit notes, timestamps, error states and your selected look are kept in
+- Only normalized percentages, reset dates, plan labels, credit notes, timestamps, error states, refresh status and your selected look are kept in
   `chrome.storage.local`. Nothing is synced through Chrome Sync or sent to an AIUsage server.
 - `storage` keeps readings on this device. `alarms` schedules refreshes. `scripting` reads the usage APIs or rendered
   usage page within those four sites. Host access is limited to those four domains. There is no cookies permission,

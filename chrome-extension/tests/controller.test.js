@@ -171,3 +171,16 @@ test("fetcher recognizes login redirects and leaves the sign-in tab available", 
   assert.deepEqual(calls.scripts, []);
   assert.deepEqual(calls.removed, []);
 });
+
+test("upgrade removes stored quota responses and keeps only status and time", async () => {
+  const at = new Date(now).toISOString();
+  const { api, stored } = mock({
+    "provider:codex": { ...connected(), debug: { status: 200, at, rpc: { sample: "private" }, lines: ["private"] } },
+  });
+  const controller = createController(api, async () => ({ ...validResponse, debug: { sample: "private" } }), () => now);
+  await controller.setup();
+  assert.deepEqual(stored["provider:codex"].debug, { status: 200, at });
+  assert.deepEqual(stored["provider:codex"].snapshot, snapshot);
+  await controller.refresh();
+  assert.deepEqual(stored["provider:codex"].debug, { status: 200, at });
+});

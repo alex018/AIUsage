@@ -50,8 +50,7 @@ Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; 
 - `src/fetcher.js` reuses service tabs or opens temporary inactive tabs; never navigate or close a user's existing tab.
   Antigravity can stall in an inactive tab. For each refresh, open Settings > Models in an unfocused temporary
   popup so its tab is selected. Close the temporary tab after the attempt if it still shows the usage page.
-  `page-fetch.js` opens Settings > Models by accessible name, and `antigravity-hook.js` (MAIN world, document_start)
-  keeps a copy of the `GetUserQuotaSummary` answer on `<html data-aiusage-quota>` (listen only; never called by us).
+  `page-fetch.js` opens Settings > Models by accessible name and reads the rendered quota panel.
 - `src/parsers.js` and `src/pace.js` port the Android parsers and pace rules. Keep both platforms aligned on API changes.
 - `src/controller.js` owns local storage, refresh concurrency, 15-minute alarms and the badge; `src/background.js` wires events.
 - `src/ui.js`, `popup.css` and `popup.html` render the popup and expanded dashboard. Treat all provider text as untrusted.

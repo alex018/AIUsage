@@ -41,23 +41,21 @@ export function createFetcher(api) {
     throw new Error(`${provider.name}'s usage page did not become ready. Open its usage page in Chrome, let it load, then refresh.`);
   }
 
-  async function readTab(provider, tab, source) {
+  async function readTab(provider, tab) {
     if (!onSite(tab, provider)) return { status: 401 };
     const [reading] = await api.scripting.executeScript({
       target: { tabId: tab.id },
       world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args: [provider.id],
     });
-    const result = reading?.result || { status: 0 };
-    if (result.debug) result.debug.tab = source;
-    return result;
+    return reading?.result || { status: 0 };
   }
 
-  async function readFreshPage(id, provider, source) {
+  async function readFreshPage(id, provider) {
     const deadline = Date.now() + (provider.id === "antigravity" ? 28_000 : 22_000);
     for (let attempt = 0; attempt < 2; attempt++) {
       const tab = await waitForPage(id, provider, deadline);
       try {
-        const result = await readTab(provider, tab, source);
+        const result = await readTab(provider, tab);
         if (result.status !== 0 || attempt === 1 || Date.now() >= deadline - 1_000) return result;
       } catch (error) {
         if (attempt === 1 || Date.now() >= deadline - 1_000) throw error;
@@ -82,7 +80,7 @@ export function createFetcher(api) {
     const tab = win.tabs?.[0] || (await api.tabs.query({ windowId: win.id }))[0];
     ownedTabs.add(tab.id);
     try {
-      return await readFreshPage(tab.id, provider, "new window");
+      return await readFreshPage(tab.id, provider);
     } finally {
       try {
         const current = await api.tabs.get(tab.id);
@@ -112,7 +110,7 @@ export function createFetcher(api) {
         }
         if (tab) {
           try {
-            const result = await readTab(provider, tab, "reused tab");
+            const result = await readTab(provider, tab);
             if (result.status !== 404 && result.status !== 0) return result;
             if (provider.id !== "gemini" && result.status === 404) return result;
           } catch { /* Stale or navigating tab; fall back to a fresh temporary tab. */ }
@@ -120,7 +118,7 @@ export function createFetcher(api) {
         tab = await api.tabs.create({ url: provider.startUrl, active: false });
         created = tab.id;
         ownedTabs.add(created);
-        return await readFreshPage(created, provider, "new background tab");
+        return await readFreshPage(created, provider);
       } finally {
         if (created !== undefined) {
           // Never close a temporary tab the user has since selected, navigated off-site or pinned.

@@ -176,49 +176,7 @@ export function parseGemini(root, now = Date.now()) {
 // Antigravity Settings > Models & Usage (seen December 2026): "Gemini Models" and "Claude and GPT models", each with
 // "Weekly Limit Remaining" and "Five Hour Limit Remaining", a sentence ending "...refresh in 2 hours, 2 minutes." and
 // "94%". The page shows what is LEFT; meters keep what is USED. Each meter carries its pool in `group`.
-// Antigravity: the page text first (verified format). If the panel text is missing, try the captured
-// GetUserQuotaSummary answer (format not yet confirmed: names like remainingFraction/resetTime are looked for).
 export function parseAntigravity(root, now = Date.now()) {
-  try {
-    return parseAntigravityPage(root, now);
-  } catch (error) {
-    const fromRpc = root?.rpc ? parseAntigravityRpc(root.rpc, now) : null;
-    if (fromRpc) return fromRpc;
-    throw error;
-  }
-}
-
-export function parseAntigravityRpc(text, now = Date.now()) {
-  let data;
-  try { data = typeof text === "string" ? JSON.parse(text.replace(/^\)\]\}'\s*/, "")) : text; } catch { return null; }
-  const meters = [];
-  const walk = (node, group, key = "") => {
-    if (!node || typeof node !== "object") return;
-    const strings = Object.values(node).filter(value => typeof value === "string").join(" ").toLowerCase();
-    const here = /claude|gpt/.test(strings) ? "Claude" : /gemini/.test(strings) ? "Gemini" : group;
-    if (!Array.isArray(node)) {
-      const entries = Object.entries(node);
-      const fraction = entries.find(([key, value]) => /remaining.*fraction|fraction.*remaining/i.test(key) && Number.isFinite(Number(value)));
-      const percentLeft = entries.find(([key, value]) => /remaining.*percent|percent.*remaining/i.test(key) && Number.isFinite(Number(value)));
-      if ((fraction || percentLeft) && here) {
-        const left = fraction ? Number(fraction[1]) * 100 : Number(percentLeft[1]);
-        const resetEntry = entries.find(([key]) => /reset|refresh/i.test(key));
-        const resetValue = resetEntry?.[1] && typeof resetEntry[1] === "object" ? resetEntry[1].seconds : resetEntry?.[1];
-        const weekly = /week/i.test(`${key} ${strings} ${entries.map(([name]) => name).join(" ")}`);
-        meters.push({ ...meter(weekly ? "Weekly" : "5-hour", Math.min(100, Math.max(0, 100 - left)), timestamp(resetValue),
-          weekly ? 604800000 : 18000000), group: here });
-      }
-    }
-    for (const [name, value] of Object.entries(node)) walk(value, here, name);
-  };
-  walk(data, null);
-  if (!meters.length) return null;
-  const order = ["Gemini", "Claude"];
-  meters.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || (a.label === "Weekly") - (b.label === "Weekly"));
-  return snapshot("antigravity", null, meters, [], now);
-}
-
-function parseAntigravityPage(root, now = Date.now()) {
   const lines = String(root?.page || "").split("\n").map(line => line.trim()).filter(Boolean);
   const meters = [];
   let group = null;

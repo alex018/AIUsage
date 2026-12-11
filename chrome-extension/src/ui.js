@@ -138,7 +138,8 @@ export async function mountApp(bridge) {
     if (action === "close-looks") { choosingLook = false; draw(); root.querySelector('[data-action="choose-looks"]').focus(); return; }
     if (action === "copy-debug") {
       // Addresses and states only (see page-fetch.js); no usage numbers' sources, cookies or tokens.
-      try { await navigator.clipboard.writeText(JSON.stringify(data.providers[id]?.debug || {}, null, 1)); notice = "Debug info copied. Paste it to Claude."; }
+      const { status, at } = data.providers[id]?.debug || {};
+      try { await navigator.clipboard.writeText(JSON.stringify({ status, at }, null, 1)); notice = "Refresh status and time copied."; }
       catch { notice = "Could not copy. Select and copy it from the dashboard instead."; }
       draw();
       return;
