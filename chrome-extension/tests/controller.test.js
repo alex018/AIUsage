@@ -16,6 +16,7 @@ function mock(initial = {}) {
     storage: { local: {
       async get(keys) { return Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter(key => key in stored).map(key => [key, structuredClone(stored[key])])); },
       async set(values) { Object.assign(stored, structuredClone(values)); },
+      async remove(keys) { for (const key of Array.isArray(keys) ? keys : [keys]) delete stored[key]; },
       async setAccessLevel(value) { calls.accessLevel = value; },
     } },
     action: { async setBadgeText(value) { calls.badges.push(value.text); }, async setBadgeBackgroundColor(value) { calls.color = value.color; }, async setTitle(value) { calls.title = value.title; } },
@@ -93,11 +94,12 @@ test("Connect opens the real usage page; only connected providers are fetched", 
   await assert.rejects(controller.handle({ type: "connect", id: "untrusted" }), /Unknown service/);
 });
 
-test("setup restores the 15 minute alarm and restricts storage to extension contexts", async () => {
-  const { api, calls } = mock();
+test("setup restores the 15 minute alarm, clears leftover windowTest data and restricts storage to extension contexts", async () => {
+  const { api, stored, calls } = mock({ windowTest: { results: [{ windowType: "popup", saved: false, elapsedMs: 12000 }] } });
   await createController(api, async () => validResponse).setup();
   assert.equal(calls.alarms[0].periodInMinutes, 15);
   assert.deepEqual(calls.accessLevel, { accessLevel: "TRUSTED_CONTEXTS" });
+  assert.equal("windowTest" in stored, false);
 });
 
 test("appearance survives a new controller and disconnect without collecting usage", async () => {
@@ -183,4 +185,28 @@ test("upgrade removes stored quota responses and keeps only status and time", as
   assert.deepEqual(stored["provider:codex"].snapshot, snapshot);
   await controller.refresh();
   assert.deepEqual(stored["provider:codex"].debug, { status: 200, at });
+});
+
+test("Antigravity keeps its saved reading after a load failure and focuses only on manual refresh", async () => {
+  const previous = { ...snapshot, provider: "antigravity" };
+  const { api, stored } = mock({
+    "provider:antigravity": { ...connected(), snapshot: previous },
+    "provider:codex": connected(),
+  });
+  const calls = [];
+  const controller = createController(api, async (provider, options) => {
+    calls.push([provider.id, options]);
+    return { status: 404 };
+  }, () => now);
+  await controller.refresh(undefined, { automatic: true });
+  assert.equal(stored["provider:antigravity"].error, "Antigravity didn’t finish loading.");
+  assert.deepEqual(stored["provider:antigravity"].snapshot, previous);
+  await controller.refreshOne("antigravity");
+  await controller.handle({ type: "refresh" });
+  await controller.handle({ type: "refresh", id: "antigravity" });
+  await controller.handle({ type: "open-and-retry" });
+  assert.deepEqual(calls.filter(([id]) => id === "antigravity").map(([, options]) => options),
+    [undefined, undefined, { focused: true }, { focused: true }, { focused: true }]);
+  assert.deepEqual(calls.filter(([id]) => id === "codex").map(([, options]) => options),
+    [undefined, undefined]);
 });

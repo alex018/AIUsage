@@ -1,7 +1,7 @@
 // Serialized by chrome.scripting: keep this function self-contained. Requests execute
 // in an isolated content-script world on the real site, with its first-party cookies.
 // The ChatGPT website token stays here; it is never returned or saved by AIUsage.
-export async function readUsageInPage(id) {
+export async function readUsageInPage(id, pageDeadline) {
   const expected = { claude: "https://claude.ai", codex: "https://chatgpt.com", gemini: "https://gemini.google.com", antigravity: "https://antigravity.google.com" }[id];
   if (location.origin !== expected) return { status: 401 };
   const controller = new AbortController();
@@ -98,9 +98,9 @@ export async function readUsageInPage(id) {
     }
     if (id === "antigravity") {
       // The Models & Usage panel draws itself after the app loads; wait for its "Limit Remaining" rows.
-      const deadline = Date.now() + 25_000;
+      const deadline = pageDeadline ?? Date.now() + 14_000;
       const started = Date.now();
-      let previous = "", stable = 0, stableSince = 0, lastClickAt = 0, completeAt = 0;
+      let lastClickAt = 0, completeAt = 0;
       const sliceUsage = text => {
         const at = text.search(/models\s*&\s*usage/i);
         const anchor = at >= 0 ? at : text.search(/your plan:|gemini models|claude (?:and|&) gpt/i);
@@ -110,18 +110,21 @@ export async function readUsageInPage(id) {
       };
       const inspectLimits = text => {
         const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
-        let headings = 0, ready = 0;
+        const ready = new Set();
+        let group;
         for (let i = 0; i < lines.length; i++) {
-          if (!/limit remaining/i.test(lines[i])) continue;
-          headings++;
+          if (/^gemini models/i.test(lines[i])) group = "Gemini";
+          if (/^claude (?:(?:and|&) gpt|models)/i.test(lines[i])) group = "Claude";
+          const period = lines[i].match(/(weekly|five[ -]hour) limit remaining/i)?.[1];
+          if (!group || !period) continue;
           let block = lines[i];
           for (let j = i + 1; j < Math.min(lines.length, i + 6); j++) {
             if (/limit remaining|^gemini models|^claude (?:and|&) gpt|^claude models/i.test(lines[j])) break;
             block += `\n${lines[j]}`;
           }
-          if (/\d+(?:\.\d+)?\s*%/.test(block)) ready++;
+          if (/\d+(?:\.\d+)?\s*%/.test(block)) ready.add(`${group} ${/^weekly$/i.test(period) ? "weekly" : "five-hour"}`);
         }
-        return { headings, ready };
+        return ready.size;
       };
       const clickExact = label => {
         const matches = [...(document.querySelectorAll?.("button, a, [role=tab], [role=button], [role=menuitem], [role=treeitem], [role=option], li, div, span") || [])]
@@ -136,21 +139,7 @@ export async function readUsageInPage(id) {
         const dialog = [...(document.querySelectorAll?.('[role="dialog"], [aria-modal="true"]') || [])]
           .map(element => element.innerText || "").find(text => /limit remaining|models\s*&\s*usage|gemini models/i.test(text));
         const sliced = sliceUsage(dialog || fullPage);
-        const { headings, ready } = inspectLimits(sliced);
-        const hasBothPools = /gemini models/i.test(sliced) && /claude (?:and|&) gpt|claude models/i.test(sliced);
-        if (ready > 0 && hasBothPools && ready === headings) {
-          return { status: 200, body: { page: sliced } };
-        }
-        if (ready > 0 && sliced === previous) {
-          stable++;
-          if (!stableSince) stableSince = Date.now();
-        } else {
-          stable = 0;
-          stableSince = 0;
-        }
-        if (stable >= 3 && Date.now() - stableSince >= 1_500) {
-          return { status: 200, body: { page: sliced } };
-        }
+        if (inspectLimits(sliced) === 4) return { status: 200, body: { page: sliced } };
         if (!completeAt && (!document.readyState || document.readyState === "complete")) completeAt = Date.now();
         const elapsed = Date.now() - started;
         const completeElapsed = completeAt ? Date.now() - completeAt : 0;
@@ -160,7 +149,7 @@ export async function readUsageInPage(id) {
           return { status: 401 };
         }
         // If settings opened on another screen (or stayed closed), open Models (reads only; changes nothing).
-        if (ready === 0 && elapsed >= 2_500 && Date.now() - lastClickAt >= 3_000) {
+        if (!/models\s*&\s*usage/i.test(dialog || fullPage) && elapsed >= 2_500 && Date.now() - lastClickAt >= 3_000) {
           lastClickAt = Date.now();
           if (!clickExact("Models") && !clickExact("Models & Usage")) {
             // Settings closed (the app remembers that across reloads): open it by its accessible name or text,
@@ -172,12 +161,7 @@ export async function readUsageInPage(id) {
             if (named) named.click();
           }
         }
-        previous = sliced;
         await waitNext(500);
-      }
-      const finalSlice = sliceUsage(document.body?.innerText || "");
-      if (inspectLimits(finalSlice).ready > 0) {
-        return { status: 200, body: { page: finalSlice } };
       }
       return { status: 404 };
     }

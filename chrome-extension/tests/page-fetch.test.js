@@ -77,7 +77,7 @@ test("injected reader refuses to fetch on a different origin", async () => {
 
 test("Antigravity reader slices around Models & Usage even after long workspace text", async () => {
   const originalDocument = globalThis.document;
-  const usage = "Models & Usage\nYour plan: Google AI Pro\nGemini Models\nFive Hour Limit Remaining\n94%\nClaude and GPT models\nWeekly Limit Remaining\n97%";
+  const usage = "Models & Usage\nYour plan: Google AI Pro\nGemini Models\nFive Hour Limit Remaining\n94%\nWeekly Limit Remaining\n90%\nClaude and GPT models\nWeekly Limit Remaining\n97%\nFive Hour Limit Remaining\n100%";
   globalThis.document = { body: { innerText: `${"workspace output\n".repeat(1000)}${usage}` } };
   try {
     const result = await inPage("https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models", () => {}, () => readUsageInPage("antigravity"));
@@ -116,8 +116,8 @@ test("Antigravity reader waits for percentages inside Limit Remaining blocks rat
       get innerText() {
         reads++;
         return reads === 1
-          ? "Workspace 50% indexed\nModels & Usage\nGemini Models\nFive Hour Limit Remaining\nLoading...\nClaude and GPT models\nWeekly Limit Remaining\nLoading..."
-          : "Workspace 50% indexed\nModels & Usage\nGemini Models\nFive Hour Limit Remaining\n94%\nClaude and GPT models\nWeekly Limit Remaining\n97%";
+          ? "Workspace 50% indexed\nModels & Usage\nGemini Models\nFive Hour Limit Remaining\n93%\nWeekly Limit Remaining\nLoading...\nClaude and GPT models\nWeekly Limit Remaining\n97%\nFive Hour Limit Remaining\n100%"
+          : "Workspace 50% indexed\nModels & Usage\nGemini Models\nFive Hour Limit Remaining\n94%\nWeekly Limit Remaining\n90%\nClaude and GPT models\nWeekly Limit Remaining\n97%\nFive Hour Limit Remaining\n100%";
       },
     },
   };
@@ -144,7 +144,7 @@ test("Antigravity reader does not return 401 on the pre-hydration Sign in shell 
         reads++;
         return reads < 2
           ? "Google Antigravity Sign in"
-          : "Models & Usage\nGemini Models\nFive Hour Limit Remaining\n94%\nClaude and GPT models\nWeekly Limit Remaining\n97%";
+          : "Models & Usage\nGemini Models\nFive Hour Limit Remaining\n94%\nWeekly Limit Remaining\n90%\nClaude and GPT models\nWeekly Limit Remaining\n97%\nFive Hour Limit Remaining\n100%";
       },
     },
   };

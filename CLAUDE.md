@@ -48,8 +48,8 @@ Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; 
 - `src/page-fetch.js` runs self-contained, isolated scripts on the real service tabs. Use Chrome's existing website
   sessions, never CLI credentials. The ChatGPT website token must stay inside that script and must not be stored.
 - `src/fetcher.js` reuses service tabs or opens temporary inactive tabs; never navigate or close a user's existing tab.
-  Antigravity can stall in an inactive tab. For each refresh, open Settings > Models in an unfocused temporary
-  popup so its tab is selected. Close the temporary tab after the attempt if it still shows the usage page.
+  Antigravity can stall during background loading. Manual refreshes open Settings > Models in a focused temporary
+  popup. Automatic refreshes open it unfocused. Close the temporary tab after the attempt if it still shows the usage page.
   `page-fetch.js` opens Settings > Models by accessible name and reads the rendered quota panel.
 - `src/parsers.js` and `src/pace.js` port the Android parsers and pace rules. Keep both platforms aligned on API changes.
 - `src/controller.js` owns local storage, refresh concurrency, 15-minute alarms and the badge; `src/background.js` wires events.

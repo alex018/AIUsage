@@ -96,7 +96,7 @@ test("Gemini reuses multi-account /u/N/usage tabs and cleans up redirected /u/0/
 });
 
 function mockAntigravity(userTabs = []) {
-  const calls = { windows: [], removed: [], reads: [] };
+  const calls = { windows: [], removed: [], reads: [], reloads: [] };
   const tabs = new Map(userTabs.map(tab => [tab.id, tab]));
   const api = {
     tabs: {
@@ -106,6 +106,7 @@ function mockAntigravity(userTabs = []) {
         return tabs.get(id);
       },
       async remove(id) { calls.removed.push(id); tabs.delete(id); },
+      async reload(id) { calls.reloads.push(id); },
     },
     windows: {
       async getLastFocused() { return { left: 0, top: 0, width: 1600, height: 900 }; },
@@ -122,7 +123,7 @@ function mockAntigravity(userTabs = []) {
           calls.reads.push(options);
           return [{ result: { status: 200, body: { page: "old usage" } } }];
         }
-        return [{ documentId: "original", result: { origin: antigravity.origin, ready: true } }];
+        return [{ documentId: calls.reloads.length ? "reloaded" : "original", result: { origin: antigravity.origin, ready: true } }];
       },
     },
   };
@@ -157,9 +158,32 @@ test("Antigravity opens and closes a fresh window for each reading", async () =>
 
 test("Antigravity closes its temporary window when the quota read fails", async () => {
   const { api, calls } = mockAntigravity();
-  api.scripting.executeScript = async () => [{ result: { status: 404 } }];
+  const execute = api.scripting.executeScript;
+  api.scripting.executeScript = async options => {
+    if (!options.args) return execute(options);
+    calls.reads.push(options);
+    return [{ result: { status: 404 } }];
+  };
   const result = await createFetcher(api).fetch(antigravity);
   assert.equal(result.status, 404);
+  assert.equal(calls.windows.length, 1);
+  assert.deepEqual(calls.reloads, [201]);
+  assert.deepEqual(calls.reads.map(read => read.target), [
+    { tabId: 201 }, { tabId: 201, documentIds: ["reloaded"] },
+  ]);
+  assert.deepEqual(calls.removed, [201]);
+});
+
+test("Antigravity saves a successful retry in the same window and can explicitly open it focused", async () => {
+  const { api, calls } = mockAntigravity();
+  const execute = api.scripting.executeScript;
+  api.scripting.executeScript = async options =>
+    options.args && !calls.reloads.length ? [{ result: { status: 404 } }] : execute(options);
+  const result = await createFetcher(api).fetch(antigravity, { focused: true });
+  assert.equal(result.status, 200);
+  assert.equal(calls.windows.length, 1);
+  assert.equal(calls.windows[0].focused, true);
+  assert.deepEqual(calls.reloads, [201]);
   assert.deepEqual(calls.removed, [201]);
 });
 

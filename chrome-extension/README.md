@@ -35,15 +35,16 @@ appearance. Reopen the popup after reloading and check the version in its footer
 - Connected services refresh every 15 minutes while Chrome is running. Chrome may delay background work while
   sleeping or busy. Opening the popup retries readings last attempted more than a minute ago.
 - A refresh usually reuses a matching service tab or briefly opens an inactive tab. Gemini needs its rendered
-  `/usage` page. Antigravity opens a temporary Settings > Models window without taking keyboard focus and closes
-  it after the attempt. Pinning the quota tab or navigating away leaves it open. For other services, selecting a
-  temporary tab also leaves it open.
+  `/usage` page. Antigravity opens a temporary Settings > Models window and closes it after the attempt.
+  **Refresh all**, **Refresh usage**, and **Open and retry** bring that window to the foreground. Scheduled refreshes
+  open it in the background. If the four limits do not load, AIUsage reloads the same window once. Pinning the quota
+  tab or navigating away leaves it open. For other services, selecting a temporary tab also leaves it open.
 - Claude prefers its real usage page and skips public artifact, sign-in and frozen tabs. The extension can read a
   usable document while unrelated resources are still loading, so an endless tab spinner does not block usage.
 - If a website asks you to sign in or complete a browser check, open its usage page yourself and then refresh.
   AIUsage does not solve browser checks or bypass them.
-- Errors preserve the previous reading and its original timestamp, labeled **Saved reading**. Readings older than
-  20 minutes also show this label. A passed reset says **Refresh needed**; it is not treated as current usage.
+- Errors preserve the previous reading and its original timestamp. Antigravity shows **Needs refresh** after a failed
+  refresh. Other services show **Saved reading**. Readings older than 20 minutes also show **Saved reading**. A passed reset says **Refresh needed**; it is not treated as current usage.
   A detected sign-out clears that service's readings and pauses scheduled refreshes until you sign in and refresh.
 - The badge shows the most concerning current limit's percent used. Grey means one or more readings need refreshing;
   `!` means no current reading is available. This compares limit pressure, not a combined percentage across services.

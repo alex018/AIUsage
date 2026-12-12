@@ -95,6 +95,20 @@ test("saved and reset readings never show healthy bars or pace markers", async (
   } finally { ui.cleanup(); }
 });
 
+test("Antigravity labels a failed refresh and offers an explicit retry", async () => {
+  const ui = await setup({
+    antigravity: { enabled: true, snapshot: snapshot({ provider: "antigravity" }),
+      error: "Antigravity didn’t finish loading.", debug: { status: 404 }, lastAttemptMs: now },
+  });
+  try {
+    const card = ui.doc.querySelector(".antigravity");
+    assert.match(card.querySelector(".status").textContent, /Needs refresh/);
+    assert.match(card.querySelector('[role="progressbar"]').getAttribute("aria-label"), /saved reading/);
+    await ui.click('[data-action="open-and-retry"][data-id="antigravity"]');
+    assert.ok(ui.messages.some(message => message.type === "open-and-retry"));
+  } finally { ui.cleanup(); }
+});
+
 test("a first refresh failure is not mislabeled as a saved reading or a sign-in failure", async () => {
   const ui = await setup({ claude: { enabled: true, lastAttemptMs: now, error: "Claude's usage page did not become ready." } });
   try {

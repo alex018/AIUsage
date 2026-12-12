@@ -9,7 +9,8 @@ const icons = {
   looks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>',
 };
 // Provider responses are untrusted text. Escape all interpolated text; never render page HTML.
-const button = (action, id, label, className = "text-button") => `<button class="${className}" data-action="${action}" data-id="${id}">${escape(label)}</button>`;
+const button = (action, id, label, className = "text-button", disabled = false) =>
+  `<button class="${className}" data-action="${action}" data-id="${id}"${disabled ? " disabled" : ""}>${escape(label)}</button>`;
 
 function renderMeter(raw, saved, now) {
   const item = assess(raw, now);
@@ -35,10 +36,12 @@ function renderProvider(provider, state, now, look, dashboard) {
   const worst = worstMeter(meters, now);
   const expired = meters.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now);
   const status = !snapshot || saved || expired ? "unknown" : worst?.status || "good";
-  const statusLabel = refreshing ? "Refreshing" : saved ? "Saved reading" : state.error ? (state.needsSignIn ? "Sign in needed" : "Refresh failed") : expired ? "Refresh needed" : state.enabled
+  const antigravityNeedsRefresh = provider.id === "antigravity" && state.error && !state.needsSignIn;
+  const statusLabel = refreshing ? "Refreshing" : antigravityNeedsRefresh ? "Needs refresh" : saved ? "Saved reading" : state.error
+    ? (state.needsSignIn ? "Sign in needed" : "Refresh failed") : expired ? "Refresh needed" : state.enabled
     ? (snapshot ? STATUS[status]?.label || "Connected" : "Not synced") : "Not connected";
   const menu = state.enabled ? `<details class="service-menu"><summary aria-label="Manage ${provider.name}" title="Manage ${provider.name}">•••</summary><div class="menu-items">
-    ${button("open", provider.id, "Open usage page")}${button("refresh", provider.id, "Refresh usage")}${state.debug ? button("copy-debug", provider.id, "Copy debug info") : ""}${!dashboard ? button("expand", provider.id, "View full dashboard") : ""}${button("disconnect", provider.id, "Disconnect", "text-button danger")}
+    ${button("open", provider.id, "Open usage page")}${button("refresh", provider.id, "Refresh usage", "text-button", refreshing)}${state.debug ? button("copy-debug", provider.id, "Copy debug info") : ""}${!dashboard ? button("expand", provider.id, "View full dashboard") : ""}${button("disconnect", provider.id, "Disconnect", "text-button danger")}
     <p>Disconnect clears saved usage.<br>Your website sign-in stays active.</p></div></details>` : "";
   const pick = list => {
     const primary = list.filter(meter => !meter.label.startsWith("Code review") && (meter.windowMs === 18000000 || meter.label === "Weekly"));
@@ -54,7 +57,11 @@ function renderProvider(provider, state, now, look, dashboard) {
     : renderLimits(main, saved, now, look);
   const statusHtml = `<span class="status ${status} ${refreshing ? "syncing" : ""}"><i></i>${statusLabel}</span>`;
   const updated = snapshot ? `<span class="updated-at" title="${escape(new Date(snapshot.fetchedAtMs).toLocaleString())}">${ago(snapshot.fetchedAtMs, now)}</span>` : "";
-  const errorBody = state.error ? `<div class="service-error" role="status">${escape(state.error)} ${button("open", provider.id, state.needsSignIn ? "Sign in ↗" : "Open page ↗")}</div>` : "";
+  const canRetryInForeground = provider.id === "antigravity" && state.debug?.status === 404 && !state.needsSignIn;
+  const errorAction = canRetryInForeground
+    ? button("open-and-retry", provider.id, "Open and retry", "text-button", refreshing)
+    : button("open", provider.id, state.needsSignIn ? "Sign in ↗" : "Open page ↗");
+  const errorBody = state.error ? `<div class="service-error" role="status">${escape(state.error)} ${errorAction}</div>` : "";
   const errorHelp = state.error && !dashboard ? `<details class="error-details"><summary aria-label="${provider.name} refresh error">Details</summary>${errorBody}</details>` : "";
   const empty = refreshing ? "Reading your usage from Chrome…" : state.error && !state.needsSignIn
     ? `No usage reading yet. ${button("open", provider.id, "Open usage page ↗")}`
@@ -100,7 +107,7 @@ export async function mountApp(bridge) {
       ${notice ? `<p class="notice" role="alert">${escape(notice)}</p>` : ""}
       <div class="services ${many ? "many" : ""}" aria-busy="${loading}">${visible.map(provider => renderProvider(provider, data.providers[provider.id] || {}, now, look, dashboard)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
       <p class="pace-explainer">${look === "batteries" ? "Battery charge shows usage left · Colour shows your pace" : ["traffic", "one_number"].includes(look) ? "Colour shows your pace · Hover over a limit for details" : '<span class="pace-sample"></span> Dotted mark = even pace · Hover for details'}</p>
-      </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span></div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh" ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
+      </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span></div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh"${data.providers.antigravity?.enabled ? ' title="Opens Antigravity briefly in the foreground"' : ""} ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
     root.classList.toggle("many", !dashboard && many);
     fitAll();
   }
@@ -137,7 +144,6 @@ export async function mountApp(bridge) {
     if (action === "choose-looks") { choosingLook = true; draw(); root.querySelector('[data-action="close-looks"]').focus(); return; }
     if (action === "close-looks") { choosingLook = false; draw(); root.querySelector('[data-action="choose-looks"]').focus(); return; }
     if (action === "copy-debug") {
-      // Addresses and states only (see page-fetch.js); no usage numbers' sources, cookies or tokens.
       const { status, at } = data.providers[id]?.debug || {};
       try { await navigator.clipboard.writeText(JSON.stringify({ status, at }, null, 1)); notice = "Refresh status and time copied."; }
       catch { notice = "Could not copy. Select and copy it from the dashboard instead."; }
@@ -147,7 +153,7 @@ export async function mountApp(bridge) {
     try {
       notice = "";
       if (action === "expand") { await bridge.expand(); return; }
-      if (action === "refresh") { busy = true; draw(); }
+      if (action === "refresh" || action === "open-and-retry") { busy = true; draw(); }
       const response = await bridge.send({ type: action, ...(id ? { id } : {}) });
       if (!response?.ok) throw new Error(response?.error || "The request could not be completed.");
       if (action === "set-look") choosingLook = false;

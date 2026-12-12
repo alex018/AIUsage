@@ -3,7 +3,7 @@ import { createFetcher } from "./fetcher.js";
 import { createController } from "./controller.js";
 
 const fetcher = createFetcher(chrome);
-const controller = createController(chrome, provider => fetcher.fetch(provider));
+const controller = createController(chrome, (provider, options) => fetcher.fetch(provider, options));
 const report = error => console.error("AIUsage:", error.message);
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {

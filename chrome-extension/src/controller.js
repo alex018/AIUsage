@@ -48,7 +48,7 @@ export function createController(api, fetchUsage, now = Date.now) {
         : enabled.length ? "AIUsage · Open to refresh your usage" : "AIUsage · Connect a service to get started" }),
     ]);
   }
-  function refreshOne(id) {
+  function refreshOne(id, options) {
     const provider = providerById(id);
     if (!provider) return Promise.reject(new Error("Unknown service"));
     if (pending.has(id)) return pending.get(id);
@@ -58,10 +58,10 @@ export function createController(api, fetchUsage, now = Date.now) {
       const generation = current.generation;
       let update;
       try {
-        const result = await fetchUsage(provider);
+        const result = await fetchUsage(provider, options);
         const debug = { status: result.status, at: new Date(now()).toISOString() };
         if (result.status !== 200) {
-          update = { error: responseError(result.status), needsSignIn: result.status === 401, debug };
+          update = { error: id === "antigravity" && result.status === 404 ? "Antigravity didn’t finish loading." : responseError(result.status), needsSignIn: result.status === 401, debug };
           // Do not show an old account's readings after detecting sign-out.
           if (result.status === 401) update.snapshot = null;
         } else {
@@ -79,11 +79,12 @@ export function createController(api, fetchUsage, now = Date.now) {
     pending.set(id, task);
     return task;
   }
-  async function refresh(ids, { automatic = false } = {}) {
+  async function refresh(ids, { automatic = false, focused = false } = {}) {
     const all = await state();
     const selected = (ids || PROVIDERS.map(provider => provider.id)).filter(id =>
       all[id]?.enabled && (!automatic || !all[id].needsSignIn));
-    await Promise.all(selected.map(refreshOne));
+    await Promise.all(selected.map(id =>
+      refreshOne(id, focused && id === "antigravity" ? { focused: true } : undefined)));
   }
   async function connect(id) {
     const provider = providerById(id);
@@ -99,6 +100,7 @@ export function createController(api, fetchUsage, now = Date.now) {
   }
   async function setup() {
     await api.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    await api.storage.local.remove?.("windowTest");
     const all = await state();
     await Promise.all(PROVIDERS.filter(({ id }) => all[id].debug &&
       Object.keys(all[id].debug).some(key => key !== "status" && key !== "at")).map(({ id }) =>
@@ -122,7 +124,8 @@ export function createController(api, fetchUsage, now = Date.now) {
         if (!validLook(message.id)) throw new Error("Unknown appearance");
         await api.storage.local.set({ appearance: { look: message.id } });
         break;
-      case "refresh": await refresh(message.id ? [message.id] : undefined); break;
+      case "refresh": await refresh(message.id ? [message.id] : undefined, { focused: true }); break;
+      case "open-and-retry": await refreshOne("antigravity", { focused: true }); break;
       case "connect": await connect(message.id); break;
       case "disconnect": await disconnect(message.id); break;
       case "open": {
