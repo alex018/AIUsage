@@ -283,7 +283,7 @@ test("disconnected services hide once one is connected; the footer can show them
   try {
     assert.equal(ui.doc.querySelector(".service-card.gemini"), null);
     const toggle = ui.doc.querySelector("footer .hidden-toggle");
-    assert.equal(toggle.textContent, `+ ${PROVIDERS.length - 2} more`);
+    assert.equal(toggle.textContent, "Unhide");
     await ui.click("footer .hidden-toggle");
     assert.ok(ui.doc.querySelector('.service-card.gemini [data-action="connect"]'));
     assert.equal(ui.doc.querySelector("footer .hidden-toggle").textContent, "Hide unused");

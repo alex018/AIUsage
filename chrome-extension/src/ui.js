@@ -106,8 +106,8 @@ export async function mountApp(bridge) {
     const visible = PROVIDERS.filter(provider => showAll || data.providers[provider.id]?.enabled);
     const hidden = PROVIDERS.length - visible.length;
     // The filters hide when the popup is full, so the footer also offers the switch.
-    const toggle = hidden ? `<button class="hidden-toggle" data-action="filter" data-id="all" title="Show services that are not connected">+ ${hidden} more</button>`
-      : showAll && connected && connected < PROVIDERS.length ? '<button class="hidden-toggle" data-action="filter" data-id="connected" title="Show only connected services">Hide unused</button>' : "";
+    const toggle = hidden ? `<button class="hidden-toggle" data-action="filter" data-id="all" title="Show services that are not connected">Unhide</button>`
+      : showAll && connected && connected < PROVIDERS.length ? '<button class="hidden-toggle" data-action="filter" data-id="connected" title="Hide services that are not connected">Hide unused</button>' : "";
     const visibleRows = visible.reduce((sum, provider) => sum + (data.providers[provider.id]?.enabled ? providerRows(provider) : 1), 0);
     const many = visibleRows > 3;
     const refreshing = busy || states.some(state => state.refreshing && now - state.lastAttemptMs < 90_000);
