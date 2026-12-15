@@ -21,7 +21,7 @@ object WidgetModel {
         var anyError = false
         var anyConnected = false
         for (p in Provider.ALL) {
-            if (!p.signedIn()) continue
+            if (!p.signedIn(context)) continue
             anyConnected = true
             if (only.isNotEmpty() && p !in only) continue
             if (Store.error(context, p) != null) anyError = true

@@ -53,7 +53,7 @@ class WidgetConfigActivity : ComponentActivity() {
                 val chosen = remember {
                     mutableStateListOf<Provider>().apply {
                         val saved = Store.services(context, widgetId)
-                        addAll(Provider.fitting(saved.ifEmpty { Provider.ALL.filter { it.signedIn() }.ifEmpty { listOf(Provider.CLAUDE, Provider.CODEX) } }))
+                        addAll(Provider.fitting(saved.ifEmpty { Provider.ALL.filter { it.signedIn(context) }.ifEmpty { listOf(Provider.CLAUDE, Provider.CODEX) } }))
                     }
                 }
                 val data = remember(chosen.toList()) { previewData(context, chosen.toList()) }

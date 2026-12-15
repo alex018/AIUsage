@@ -76,6 +76,14 @@ object Store {
         changes.value++
     }
 
+    /** Disconnected in the app, even if the site's cookie is still there (Google's is shared). */
+    fun disconnected(c: Context, p: Provider): Boolean = prefs(c).getBoolean("off_${p.id}", false)
+
+    fun setDisconnected(c: Context, p: Provider, off: Boolean) {
+        prefs(c).edit().putBoolean("off_${p.id}", off).apply()
+        changes.value++
+    }
+
     fun clear(c: Context, p: Provider) {
         prefs(c).edit().remove("snap_${p.id}").remove("err_${p.id}").apply()
         changes.value++

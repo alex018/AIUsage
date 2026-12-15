@@ -131,11 +131,15 @@ enum class Provider(
         parse = Parsers::antigravity,
     );
 
-    fun signedIn(): Boolean =
+    /** The site's sign-in cookie is there. Gemini and Antigravity share Google's, so it can outlive a Disconnect. */
+    fun hasCookie(): Boolean =
         CookieManager.getInstance().getCookie(cookieUrl)?.contains(cookieName) == true
 
+    /** Connected: signed in on the site and not disconnected in the app. */
+    fun signedIn(c: Context): Boolean = hasCookie() && !Store.disconnected(c, this)
+
     suspend fun fetch(context: Context, nowMs: Long = System.currentTimeMillis()): Snapshot {
-        if (!signedIn()) throw NotSignedIn()
+        if (!signedIn(context)) throw NotSignedIn()
         Diag.init(context)
         val r = WebFetcher(context).run(startUrl, script)
         Diag.log("fetch ${id}: status ${r.status}, ${r.body.length} bytes")
@@ -152,7 +156,14 @@ enum class Provider(
         }
     }
 
-    /** Forget the sign-in for this service. */
+    /** Stop showing this service. Google's shared cookie is kept, so the other Google service stays connected. */
+    fun disconnect(c: Context) {
+        Store.setDisconnected(c, this, true)
+        signOut()
+        Store.clear(c, this)
+    }
+
+    /** Forget the sign-in for this service (cookies of its own site only). */
     fun signOut() {
         val cm = CookieManager.getInstance()
         cm.getCookie(cookieUrl)?.split(';')?.forEach { part ->

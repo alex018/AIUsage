@@ -17,7 +17,7 @@ object Repo {
         val requested = Store.refreshRequestedAt(context)
         try {
             for (p in Provider.ALL) {
-                if (!p.signedIn()) {
+                if (!p.signedIn(context)) {
                     Store.clear(context, p)
                     continue
                 }
