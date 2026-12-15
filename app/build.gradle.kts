@@ -11,8 +11,8 @@ android {
         applicationId = "app.aiusage"
         minSdk = 26
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
-        versionCode = 22
-        versionName = "0.7.1"
+        versionCode = 23
+        versionName = "0.7.2"
     }
 
     buildTypes {

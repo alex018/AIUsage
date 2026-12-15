@@ -107,13 +107,13 @@ private fun Screen(onRefresh: () -> Unit) {
             ) {
                 for (p in Provider.ALL) {
                     // `tick` makes this re-read the store whenever it changes.
-                    val signedIn = remember(tick) { p.signedIn() }
+                    val signedIn = remember(tick) { p.signedIn(context) }
                     val snap = remember(tick) { Store.snapshot(context, p) }
                     val error = remember(tick) { Store.error(context, p) }
                     ProviderCard(
                         provider = p, signedIn = signedIn, snapshot = snap, error = error, dark = dark,
                         onConnect = { login.launch(Intent(context, LoginActivity::class.java).putExtra(LoginActivity.EXTRA_PROVIDER, p.id)) },
-                        onDisconnect = { p.signOut(); Store.clear(context, p); UsageWidget.updateAll(context) },
+                        onDisconnect = { p.disconnect(context); UsageWidget.updateAll(context) },
                     )
                 }
 
@@ -133,7 +133,7 @@ private fun Screen(onRefresh: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
                                 Text("Widget ${i + 1}", style = MaterialTheme.typography.titleMedium)
-                                val shown = Store.services(context, id).ifEmpty { Provider.fitting(Provider.ALL.filter { it.signedIn() }) }
+                                val shown = Store.services(context, id).ifEmpty { Provider.fitting(Provider.ALL.filter { it.signedIn(context) }) }
                                 Text(Store.style(context, id).title + (if (shown.isNotEmpty()) " · " + shown.joinToString(", ") { it.title.substringBefore(' ') } else ""),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)

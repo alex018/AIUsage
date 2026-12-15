@@ -70,7 +70,7 @@ class LoginActivity : ComponentActivity() {
             }
 
             override fun onCloseWindow(window: WebView) {
-                Diag.log("login: popup closed; signed in=${provider.signedIn()}")
+                Diag.log("login: popup closed; signed in=${provider.hasCookie()}")
                 container.removeView(window)
                 window.destroy()
                 maybeFinish(main.url)
@@ -116,7 +116,7 @@ class LoginActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            Diag.log("$tag done ${Diag.safeUrl(url)}; signed in=${provider.signedIn()}")
+            Diag.log("$tag done ${Diag.safeUrl(url)}; signed in=${provider.hasCookie()}")
             onFinished(url)
         }
 
@@ -133,14 +133,16 @@ class LoginActivity : ComponentActivity() {
     private fun maybeFinish(url: String?) {
         val uri = url?.let(android.net.Uri::parse) ?: return
         val path = uri.path.orEmpty()
-        if (uri.host == provider.host && provider.signedIn() &&
+        if (uri.host == provider.host && provider.hasCookie() &&
             !path.startsWith("/login") && !path.startsWith("/auth") && !path.startsWith("/magic-link")
         ) finishOk()
     }
 
     private fun finishOk() {
         CookieManager.getInstance().flush()
-        setResult(if (provider.signedIn()) Activity.RESULT_OK else Activity.RESULT_CANCELED)
+        val ok = provider.hasCookie()
+        if (ok) Store.setDisconnected(this, provider, false)
+        setResult(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED)
         finish()
     }
 
