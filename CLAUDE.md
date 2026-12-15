@@ -9,7 +9,9 @@ two pools). A fourth service, DeepSeek
 - You sign in **on the real claude.ai / chatgpt.com / gemini.google.com** inside the app (`LoginActivity`, a WebView).
 - A hidden WebView (`WebFetcher`) runs a `fetch()` against the site's own pages with that sign-in's cookies.
   Plain HTTP gets `403` from Cloudflare, so do not replace this with OkHttp.
-- Claude: `/api/organizations`, then `/api/organizations/{id}/usage`.
+- Claude: `/api/organizations`, then `/api/organizations/{id}/usage?cedar_ember=1`. Without `cedar_ember=1`,
+  `cedar_ember` (free limit resets: `grants[].resets_left`, `resets_total`, `ends_at`) is null. Resets become a note;
+  the extension shows them on the Claude card.
   ChatGPT: `/api/auth/session` (gives an access token), then `/backend-api/wham/usage`.
   Gemini: the page `gemini.google.com/usage`; its text is split at the "Current usage" and "Weekly limit" headings
   (the weekly reset line is above its percent). `Parsers.parseReset` understands several wordings of the reset time.

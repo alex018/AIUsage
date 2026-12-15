@@ -200,6 +200,20 @@ test("provider plan, note, error and label text cannot inject HTML", async () =>
   } finally { ui.cleanup(); }
 });
 
+test("free limit resets show on the popup card, not hidden in the dashboard details", async () => {
+  const notes = ["Free limit reset: 1 of 2 left · expires 16 Dec, 12:59 pm", "Credits left: 12.50"];
+  for (const suffix of ["", "?view=dashboard"]) {
+    const ui = await setup({ claude: { enabled: true, lastAttemptMs: now, snapshot: snapshot({ notes }) } }, suffix);
+    try {
+      const reset = ui.doc.querySelector(".service-card.claude .reset-note");
+      assert.ok(reset, `reset note missing (${suffix || "popup"})`);
+      assert.match(reset.textContent, /1 of 2 left · expires 16 Dec, 12:59 pm/);
+      assert.equal(ui.doc.querySelectorAll(".reset-note").length, 1);
+      assert.doesNotMatch(ui.doc.querySelector(".extra")?.textContent || "", /Free limit reset/);
+    } finally { ui.cleanup(); }
+  }
+});
+
 test("extra limits stay available, and dashboard mode uses the same readings", async () => {
   const extra = { label: "Weekly Sonnet", percent: 91, resetsAtMs: now + 86400000, windowMs: 604800000 };
   const ui = await setup({ claude: { enabled: true, lastAttemptMs: now, snapshot: snapshot({ meters: [...snapshot().meters, extra], notes: ["Credits left: 12.50"] }) } }, "?view=dashboard");

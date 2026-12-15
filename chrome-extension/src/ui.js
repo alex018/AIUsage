@@ -51,6 +51,9 @@ function renderProvider(provider, state, now, look, dashboard) {
   const groups = [...new Set(meters.map(meter => meter.group).filter(Boolean))];
   const main = groups.length ? meters : pick(meters);
   const extra = meters.filter(meter => !main.includes(meter));
+  // Free limit resets ("Free limit reset: 1 of 2 left · expires ...") show on the card itself; other notes stay in the dashboard.
+  const isReset = note => /^[^:]*\breset\b[^:]*: \d/i.test(note);
+  const resetNotes = (snapshot?.notes || []).filter(isReset), otherNotes = (snapshot?.notes || []).filter(note => !isReset(note));
   const poolTitle = group => ({ Gemini: "Gemini models", Claude: "Claude and GPT models" })[group] || `${group} models`;
   const limits = groups.length
     ? groups.map(group => `<div class="pool"><div class="pool-title">${escape(poolTitle(group))}</div>${renderLimits(pick(meters.filter(meter => meter.group === group)).toSorted((a, b) => (a.windowMs || 0) - (b.windowMs || 0)), saved, now, look)}</div>`).join("")
@@ -71,7 +74,8 @@ function renderProvider(provider, state, now, look, dashboard) {
       ${!state.enabled ? button("connect", provider.id, "Connect", "connect-button") : ""}</div>
     ${state.enabled ? `${dashboard ? `<div class="connection-line">${statusHtml}${snapshot ? `Updated ${updated}` : ""}</div>${errorBody}` : ""}
       ${snapshot ? (main.length ? limits : '<p class="empty-copy">No subscription limits were reported for this plan.</p>') : `<p class="empty-copy">${empty}</p>`}
-      ${dashboard && (extra.length || snapshot?.notes?.length) ? `<details class="extra"><summary>More usage details</summary>${extra.map(meter => renderMeter(meter, saved, now)).join("")}${(snapshot.notes || []).map(note => `<p class="note">${escape(note)}</p>`).join("")}</details>` : ""}`
+      ${snapshot && resetNotes.length ? resetNotes.map(note => `<p class="reset-note ${saved ? "saved" : ""}">↻ ${escape(note)}</p>`).join("") : ""}
+      ${dashboard && (extra.length || otherNotes.length) ? `<details class="extra"><summary>More usage details</summary>${extra.map(meter => renderMeter(meter, saved, now)).join("")}${otherNotes.map(note => `<p class="note">${escape(note)}</p>`).join("")}</details>` : ""}`
     : `<p class="connect-copy">Use your Chrome sign-in to see your limits.</p>`}
   </article>`;
 }

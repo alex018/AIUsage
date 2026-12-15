@@ -36,7 +36,7 @@ enum class Provider(
               var orgs = await r.json();
               var org = orgs.find(function(o){return (o.capabilities||[]).indexOf('chat') >= 0}) || orgs[0];
               if (!org) return {status:200, body:JSON.stringify({org:null, usage:null})};
-              var u = await fetch('/api/organizations/' + org.uuid + '/usage', {credentials:'include'});
+              var u = await fetch('/api/organizations/' + org.uuid + '/usage?cedar_ember=1', {credentials:'include'}); // adds free limit resets
               if (u.status !== 200) return {status:u.status, body:''};
               return {status:200, body:JSON.stringify({
                 org:{capabilities:org.capabilities, tier:org.rate_limit_tier}, usage:await u.json()})};

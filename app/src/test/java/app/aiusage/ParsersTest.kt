@@ -44,6 +44,22 @@ class ParsersTest {
         assertTrue(s.meters.isEmpty())
     }
 
+    @Test fun claudeFreeLimitResets() {
+        val at = java.time.Instant.parse("2026-12-15T06:00:00Z").toEpochMilli()
+        val ends = java.time.Instant.parse("2026-12-16T04:59:00Z").toEpochMilli()
+        val s = Parsers.claude(
+            """{"org":{},"usage":{"cedar_ember":{"grants":[
+                {"label":"Free limit reset","resets_total":2,"resets_left":1,"ends_at":"2026-12-16T04:59:00+00:00"},
+                {"label":"Used up","resets_total":1,"resets_left":0,"ends_at":"2026-12-16T04:59:00+00:00"},
+                {"label":"Expired","resets_total":1,"resets_left":1,"ends_at":"2026-12-01T00:00:00Z"},
+                {"resets_left":"2"}]}}}""",
+            at,
+        )
+        assertEquals(listOf("Free limit reset: 1 of 2 left · expires ${Parsers.shortDateTime(ends)}", "Limit reset: 2 left"), s.notes)
+        val local = java.time.LocalDateTime.of(2026, 12, 16, 12, 59).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals("16 Dec, 12:59 pm", Parsers.shortDateTime(local))
+    }
+
     @Test fun codexWindows() {
         val s = Parsers.codex(
             """{"plan_type":"plus","rate_limit":{
