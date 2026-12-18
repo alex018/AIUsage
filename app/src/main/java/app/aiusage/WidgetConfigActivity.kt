@@ -51,12 +51,17 @@ class WidgetConfigActivity : ComponentActivity() {
                 val current = remember { Store.style(context, widgetId) }
                 // The looks have room for up to four services. Start from what this widget shows, else everything connected.
                 val chosen = remember {
-                    mutableStateListOf<Provider>().apply {
+                    mutableStateListOf<Account>().apply {
                         val saved = Store.services(context, widgetId)
-                        addAll(Provider.fitting(saved.ifEmpty { Provider.ALL.filter { it.signedIn(context) }.ifEmpty { listOf(Provider.CLAUDE, Provider.CODEX) } }))
+                        addAll(Account.fitting(saved.ifEmpty {
+                            Account.all(context).filter { it.signedIn(context) }
+                                .ifEmpty { listOf(Account(Provider.CLAUDE, 0), Account(Provider.CODEX, 0)) }
+                        }))
                     }
                 }
                 val data = remember(chosen.toList()) { previewData(context, chosen.toList()) }
+                // Every service's first account, and every other account that is connected.
+                val choices = remember { Account.all(context).filter { it.slot == 0 || it.signedIn(context) } }
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     topBar = { TopAppBar(title = { Text("Choose a look") }) },
@@ -75,7 +80,7 @@ class WidgetConfigActivity : ComponentActivity() {
                         }
                         Text("Show on this widget (saved as you tap; Antigravity takes two of the five rows)", style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Provider.ALL.forEach { p ->
+                            choices.forEach { p ->
                                 FilterChip(
                                     selected = p in chosen,
                                     onClick = {
@@ -88,7 +93,7 @@ class WidgetConfigActivity : ComponentActivity() {
                                         // Save straight away: the widget changes even if no look is tapped afterwards.
                                         saveServices(chosen.toList())
                                     },
-                                    label = { Text(p.title) },
+                                    label = { Text(chipLabel(p, choices)) },
                                 )
                             }
                         }
@@ -101,14 +106,18 @@ class WidgetConfigActivity : ComponentActivity() {
         }
     }
 
-    private fun saveServices(services: List<Provider>) {
+    /** The service, plus which account when the service has more than one to pick from. */
+    private fun chipLabel(a: Account, choices: List<Account>): String =
+        if (choices.count { it.provider == a.provider } > 1) "${a.provider.title} · ${a.label(this)}" else a.provider.title
+
+    private fun saveServices(services: List<Account>) {
         Store.setServices(this, widgetId, services)
         UsageWidget.update(this, widgetId)
         setResult(Activity.RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
-        Toast.makeText(this, "Saved. Your widget now shows " + services.joinToString(", ") { it.title.substringAfter("ChatGPT ") }, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Saved. Your widget now shows " + services.joinToString(", ") { WidgetModel.shortName(this, it) }, Toast.LENGTH_SHORT).show()
     }
 
-    private fun choose(style: WidgetStyle, services: List<Provider>) {
+    private fun choose(style: WidgetStyle, services: List<Account>) {
         Store.setServices(this, widgetId, services)
         Store.setStyle(this, widgetId, style)
         UsageWidget.update(this, widgetId)

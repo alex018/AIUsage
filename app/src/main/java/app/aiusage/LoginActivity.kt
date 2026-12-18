@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
 import android.os.Message
-import android.webkit.CookieManager
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -25,22 +24,30 @@ import androidx.core.view.WindowInsetsCompat
 
 /** The real sign-in page of the service, inside the app. We only keep the cookies it sets. */
 class LoginActivity : ComponentActivity() {
-    private lateinit var provider: Provider
+    private lateinit var account: Account
+    private val provider get() = account.provider
+    /** An account being added: saved only once its sign-in works. */
+    private var adding = false
+    private var saved = false
     private lateinit var container: FrameLayout
     private lateinit var main: WebView
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        provider = Provider.byId(intent.getStringExtra(EXTRA_PROVIDER)) ?: return finish()
+        account = Account.parse(intent.getStringExtra(EXTRA_ACCOUNT)) ?: return finish()
+        adding = intent.getBooleanExtra(EXTRA_ADDING, false)
         Diag.init(this)
-        Diag.log("login: open ${provider.id}")
+        Diag.log("login: open ${account.key}${if (adding) " (new)" else ""}")
+        // A new account starts with empty cookies, even if an old removed account used the same profile name.
+        if (adding) account.signOut(this)
 
         val web = WebView(this)
+        account.applyTo(web) // before anything else touches this WebView
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        account.cookies().setAcceptCookie(true)
+        account.cookies().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = loggingClient("main") { maybeFinish(it) }
         // "Continue with Google" opens a pop-up window that reports back to the page that opened it.
         // Without this the pop-up replaces the page, the report is lost, and you get a white screen.
@@ -49,11 +56,12 @@ class LoginActivity : ComponentActivity() {
         web.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                 val popup = WebView(this@LoginActivity)
+                account.applyTo(popup) // the pop-up must share the page's cookies
                 popup.settings.javaScriptEnabled = true
                 popup.settings.domStorageEnabled = true
                 popup.settings.setSupportMultipleWindows(true)
                 popup.settings.javaScriptCanOpenWindowsAutomatically = true
-                CookieManager.getInstance().setAcceptThirdPartyCookies(popup, true)
+                account.cookies().setAcceptThirdPartyCookies(popup, true)
                 popup.webViewClient = loggingClient("popup") { }
                 popup.webChromeClient = this
                 Diag.log("login: popup opened")
@@ -70,7 +78,7 @@ class LoginActivity : ComponentActivity() {
             }
 
             override fun onCloseWindow(window: WebView) {
-                Diag.log("login: popup closed; signed in=${provider.hasCookie()}")
+                Diag.log("login: popup closed; signed in=${signedInHere()}")
                 container.removeView(window)
                 window.destroy()
                 maybeFinish(main.url)
@@ -84,7 +92,8 @@ class LoginActivity : ComponentActivity() {
             setPadding(24, 8, 24, 8)
             setBackgroundColor(Color.parseColor("#1F2A44"))
             addView(TextView(context).apply {
-                text = "Sign in to ${provider.title}\nThis is the real ${provider.host}. The app never sees your password."
+                text = (if (adding) "Add a ${provider.title} account" else "Sign in to ${provider.title}") +
+                    "\nThis is the real ${provider.host}. The app never sees your password."
                 setTextColor(Color.WHITE)
                 textSize = 14f
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -116,7 +125,7 @@ class LoginActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            Diag.log("$tag done ${Diag.safeUrl(url)}; signed in=${provider.hasCookie()}")
+            Diag.log("$tag done ${Diag.safeUrl(url)}; signed in=${signedInHere()}")
             onFinished(url)
         }
 
@@ -133,20 +142,49 @@ class LoginActivity : ComponentActivity() {
     private fun maybeFinish(url: String?) {
         val uri = url?.let(android.net.Uri::parse) ?: return
         val path = uri.path.orEmpty()
-        if (uri.host == provider.host && provider.hasCookie() &&
+        if (uri.host == provider.host && signedInHere() &&
             !path.startsWith("/login") && !path.startsWith("/auth") && !path.startsWith("/magic-link")
         ) finishOk()
     }
 
+    private fun signedInHere(): Boolean = provider.hasCookie(account.cookies())
+
     private fun finishOk() {
-        CookieManager.getInstance().flush()
-        val ok = provider.hasCookie()
-        if (ok) Store.setDisconnected(this, provider, false)
+        if (isFinishing) return
+        account.cookies().flush()
+        val ok = signedInHere()
+        if (ok) {
+            if (account.slot == 0) Store.setDisconnected(this, provider, false)
+            else {
+                Store.addSlot(this, provider, account.slot)
+                Store.setSignedIn(this, account, true)
+            }
+            saved = true
+        }
         setResult(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED)
         finish()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::account.isInitialized && ::main.isInitialized) {
+            main.destroy()
+            // Backed out of adding an account: leave nothing of it behind.
+            if (adding && !saved) {
+                account.signOut(this)
+                account.deleteProfile()
+            }
+        }
+    }
+
     companion object {
-        const val EXTRA_PROVIDER = "provider"
+        /** [Account.key] of the account to sign in. */
+        const val EXTRA_ACCOUNT = "account"
+        /** True when this adds a new account (slot not saved yet). */
+        const val EXTRA_ADDING = "adding"
+
+        fun intent(c: android.content.Context, account: Account, adding: Boolean = false) =
+            android.content.Intent(c, LoginActivity::class.java)
+                .putExtra(EXTRA_ACCOUNT, account.key).putExtra(EXTRA_ADDING, adding)
     }
 }

@@ -37,11 +37,11 @@ fun AppTheme(content: @Composable () -> Unit) {
 }
 
 /** Real numbers when something is connected, made-up ones until then. */
-fun previewData(context: Context, only: List<Provider> = emptyList()): WidgetData {
+fun previewData(context: Context, only: List<Account> = emptyList()): WidgetData {
     val now = System.currentTimeMillis()
     val real = WidgetModel.build(context, now, only)
     return if (real.message == null && !Store.demo(context)) real
-    else WidgetModel.demo(now, names = only.flatMap { WidgetModel.demoNames(it) })
+    else WidgetModel.demo(now, names = only.map { it.provider }.distinct().flatMap { WidgetModel.demoNames(it) })
 }
 
 @Composable

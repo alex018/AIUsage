@@ -6,7 +6,6 @@ import android.content.Context
 object WidgetModel {
     private val SHORT = mapOf(Provider.CLAUDE to "Claude", Provider.CODEX to "Codex", Provider.GEMINI to "Gemini")
 
-    /** [only]: show just these services (empty = all). The looks have room for two. */
     /** The rows a service shows in the made-up previews. */
     fun demoNames(p: Provider): List<String> = when (p) {
         Provider.CLAUDE -> listOf("Claude")
@@ -15,27 +14,40 @@ object WidgetModel {
         Provider.ANTIGRAVITY -> listOf("AG Gemini", "AG Claude")
     }
 
-    fun build(context: Context, now: Long, only: List<Provider> = emptyList()): WidgetData {
+    /**
+     * How an account is called on the widget: its nickname, else the service's short name, with the account's
+     * number when the service has more than one connected account ("Claude 2").
+     */
+    fun shortName(context: Context, a: Account): String {
+        Store.nickname(context, a)?.let { return it }
+        val base = SHORT[a.provider] ?: a.provider.title
+        val connected = Account.forProvider(context, a.provider).filter { it.signedIn(context) }
+        return if (connected.size > 1) "$base ${connected.indexOf(a).coerceAtLeast(0) + 1}" else base
+    }
+
+    /** [only]: show just these accounts (empty = all connected ones that fit). */
+    fun build(context: Context, now: Long, only: List<Account> = emptyList()): WidgetData {
         val rows = mutableListOf<Row>()
         var oldest: Long? = null
         var anyError = false
         var anyConnected = false
-        for (p in Provider.ALL) {
-            if (!p.signedIn(context)) continue
+        for (a in Account.all(context)) {
+            if (!a.signedIn(context)) continue
             anyConnected = true
-            if (only.isNotEmpty() && p !in only) continue
-            if (Store.error(context, p) != null) anyError = true
-            val snap = Store.snapshot(context, p) ?: continue
+            if (only.isNotEmpty() && a !in only) continue
+            if (Store.error(context, a) != null) anyError = true
+            val snap = Store.snapshot(context, a) ?: continue
             oldest = minOf(oldest ?: snap.fetchedAtMs, snap.fetchedAtMs)
-            if (p == Provider.ANTIGRAVITY) {
-                // One row per pool: "AG Gemini" and "AG Claude" (Claude and GPT models).
+            val short = shortName(context, a)
+            if (a.provider == Provider.ANTIGRAVITY) {
+                // One row per pool: "AG Gemini" and "AG Claude" (Claude and GPT models). A second account: "AG 2 Gemini".
+                val prefix = if (short == "Antigravity") "AG" else if (short.startsWith("Antigravity ")) "AG" + short.removePrefix("Antigravity") else short
                 snap.meters.groupBy { it.group ?: "" }.forEach { (group, meters) ->
-                    val name = if (group.isEmpty()) "Antigravity" else "AG $group"
+                    val name = if (group.isEmpty()) short else "$prefix $group"
                     rows += Row(name, Pace.mainMeters(meters).map { Pace.item(name, it, now) })
                 }
             } else {
-                val name = SHORT[p] ?: p.title
-                rows += Row(name, Pace.mainMeters(snap.meters).map { Pace.item(name, it, now) })
+                rows += Row(short, Pace.mainMeters(snap.meters).map { Pace.item(short, it, now) })
             }
         }
         while (rows.size > WidgetStyle.MAX_SERVICES) rows.removeAt(rows.size - 1)

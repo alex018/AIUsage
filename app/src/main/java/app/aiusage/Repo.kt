@@ -2,37 +2,41 @@ package app.aiusage
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 
 object Repo {
     val refreshing = MutableStateFlow(false)
     private val lock = Mutex()
 
-    /** Asks every connected service, stores the answers, redraws the widget. Overlapping calls are skipped. */
+    /** Asks every connected account of every service, stores the answers, redraws the widget. Overlapping calls are skipped. */
     suspend fun refreshAll(context: Context) {
         if (!lock.tryLock()) return
         refreshing.value = true
         val requested = Store.refreshRequestedAt(context)
         try {
-            for (p in Provider.ALL) {
-                if (!p.signedIn(context)) {
-                    Store.clear(context, p)
+            for (a in Account.all(context)) {
+                if (!a.signedIn(context)) {
+                    Store.clear(context, a)
                     continue
                 }
                 try {
-                    Store.save(context, p, p.fetch(context))
+                    val got = a.provider.fetch(context, a)
+                    Store.save(context, a, got.snapshot)
+                    Store.setWho(context, a, got.who)
                 } catch (e: NotSignedIn) {
-                    Store.clear(context, p)
-                    p.signOut()
-                    Store.saveError(context, p, "Signed out. Connect again.")
+                    Store.clear(context, a)
+                    withContext(Dispatchers.Main) { a.signOut(context) }
+                    Store.saveError(context, a, "Signed out. Connect again.")
                 } catch (e: CancellationException) {
                     throw e // a newer refresh replaced this one: not an error to show
                 } catch (e: Exception) {
                     // Keep the old numbers on screen; just say what went wrong.
-                    Diag.log("refresh ${p.id} failed: ${e.message}")
-                    Store.saveError(context, p, e.message ?: "Failed")
+                    Diag.log("refresh ${a.key} failed: ${e.message}")
+                    Store.saveError(context, a, e.message ?: "Failed")
                 }
             }
             if (requested != 0L) {

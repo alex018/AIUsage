@@ -18,6 +18,8 @@ A fourth service, DeepSeek balance, is planned.
   one number). Each looks right with one to four services.
 - Every widget on your home screen has its own look and its own services, so you can have several different ones.
 - A big refresh button on the widget with clear feedback when you tap it.
+- Several accounts per service (for example two Claude accounts). Each has its own card in the app and its own row on
+  the widget ("Claude 2", or a short name you give it). Needs Android System WebView 110 or newer.
 
 ## Chrome extension
 
@@ -41,7 +43,7 @@ explain its three permissions and refresh behavior.
 - The app talks only to claude.ai, chatgpt.com, gemini.google.com and antigravity.google.com (and Google's sign-in). There is no server of
   ours, no analytics and no ads.
 - The app never sees your password. It keeps only the sign-in cookies the sites set, in the WebView's private storage
-  on your phone. **Disconnect** deletes them.
+  on your phone (each added account in its own separate WebView profile). **Disconnect** or **Remove** deletes them.
 - Permissions: internet, network state and vibrate (a short buzz when you tap refresh).
 - A small diagnostic log stays on the phone. You can copy or clear it from the app.
 

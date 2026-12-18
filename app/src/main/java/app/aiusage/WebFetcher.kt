@@ -11,25 +11,28 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-data class FetchResult(val status: Int, val body: String)
+/** [who]: optional, who the site says is signed in. */
+data class FetchResult(val status: Int, val body: String, val who: String = "")
 
 /**
  * Runs a small piece of JavaScript inside a hidden WebView that shares the cookies of the sign-in
  * screen. claude.ai and chatgpt.com sit behind Cloudflare, which turns plain HTTP clients away
  * (403) but lets a real browser engine through.
  *
- * The script must evaluate to a promise of `{status: number, body: string}`.
+ * The script must evaluate to a promise of `{status: number, body: string, who?: string}`.
+ * [account] picks the cookies: added accounts each have their own WebView profile.
  */
 class WebFetcher(private val context: Context) {
 
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun run(startUrl: String, script: String, timeoutMs: Long = 45_000): FetchResult =
+    suspend fun run(startUrl: String, script: String, account: Account, timeoutMs: Long = 45_000): FetchResult =
         withContext(Dispatchers.Main) {
             val result = CompletableDeferred<FetchResult>()
             var lastBad: FetchResult? = null
 
             val web = WebView(context.applicationContext)
             try {
+                account.applyTo(web) // before anything else touches this WebView
                 web.settings.javaScriptEnabled = true
                 web.settings.domStorageEnabled = true
                 web.addJavascriptInterface(object {
@@ -37,7 +40,7 @@ class WebFetcher(private val context: Context) {
                     fun done(json: String) {
                         val r = runCatching {
                             val o = JSONObject(json)
-                            FetchResult(o.optInt("status", -1), o.optString("body"))
+                            FetchResult(o.optInt("status", -1), o.optString("body"), o.optString("who"))
                         }.getOrElse { FetchResult(-1, it.message.orEmpty()) }
                         // 200 is the answer. 401 means signed out. Anything else may be Cloudflare's
                         // waiting page, which reloads into the real page, so keep waiting.

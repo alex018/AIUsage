@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,7 +47,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,6 +96,7 @@ private fun Screen(onRefresh: () -> Unit) {
         val tick by Store.changes.collectAsState()
         val refreshing by Repo.refreshing.collectAsState()
         val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { onRefresh() }
+        var renaming by remember { mutableStateOf<Account?>(null) }
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -105,15 +111,37 @@ private fun Screen(onRefresh: () -> Unit) {
                 Modifier.padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val multi = remember { Account.multiSupported() }
                 for (p in Provider.ALL) {
                     // `tick` makes this re-read the store whenever it changes.
-                    val signedIn = remember(tick) { p.signedIn(context) }
-                    val snap = remember(tick) { Store.snapshot(context, p) }
-                    val error = remember(tick) { Store.error(context, p) }
-                    ProviderCard(
-                        provider = p, signedIn = signedIn, snapshot = snap, error = error, dark = dark,
-                        onConnect = { login.launch(Intent(context, LoginActivity::class.java).putExtra(LoginActivity.EXTRA_PROVIDER, p.id)) },
-                        onDisconnect = { p.disconnect(context); UsageWidget.updateAll(context) },
+                    val accounts = remember(tick) { Account.forProvider(context, p) }
+                    for (a in accounts) key(a.key) {
+                        val signedIn = remember(tick) { a.signedIn(context) }
+                        val snap = remember(tick) { Store.snapshot(context, a) }
+                        val error = remember(tick) { Store.error(context, a) }
+                        // Name the account when there are several, or when the site told us who it is.
+                        val label = remember(tick) {
+                            if (accounts.size > 1 || Store.who(context, a) != null || Store.nickname(context, a) != null) a.label(context) else null
+                        }
+                        ProviderCard(
+                            provider = p, account = a, label = label, signedIn = signedIn, snapshot = snap, error = error, dark = dark,
+                            onConnect = { login.launch(LoginActivity.intent(context, a)) },
+                            onDisconnect = { a.disconnect(context); UsageWidget.updateAll(context) },
+                            onRename = { renaming = a },
+                        )
+                    }
+                    if (multi && accounts.first().let { remember(tick) { it.signedIn(context) } }) {
+                        TextButton(onClick = {
+                            login.launch(LoginActivity.intent(context, Account(p, Account.nextSlot(context, p)), adding = true))
+                        }) { Text("+ Add another ${p.title} account") }
+                    }
+                }
+                renaming?.let { a ->
+                    RenameDialog(
+                        current = Store.nickname(context, a) ?: "",
+                        hint = Store.who(context, a) ?: a.label(context),
+                        onDismiss = { renaming = null },
+                        onSave = { Store.setNickname(context, a, it); renaming = null; UsageWidget.updateAll(context) },
                     )
                 }
 
@@ -133,8 +161,8 @@ private fun Screen(onRefresh: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
                                 Text("Widget ${i + 1}", style = MaterialTheme.typography.titleMedium)
-                                val shown = Store.services(context, id).ifEmpty { Provider.fitting(Provider.ALL.filter { it.signedIn(context) }) }
-                                Text(Store.style(context, id).title + (if (shown.isNotEmpty()) " · " + shown.joinToString(", ") { it.title.substringBefore(' ') } else ""),
+                                val shown = Store.services(context, id).ifEmpty { Account.fitting(Account.all(context).filter { it.signedIn(context) }) }
+                                Text(Store.style(context, id).title + (if (shown.isNotEmpty()) " · " + shown.joinToString(", ") { WidgetModel.shortName(context, it) } else ""),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -177,17 +205,25 @@ private fun Screen(onRefresh: () -> Unit) {
 
 @Composable
 private fun ProviderCard(
-    provider: Provider, signedIn: Boolean, snapshot: Snapshot?, error: String?, dark: Boolean,
-    onConnect: () -> Unit, onDisconnect: () -> Unit,
+    provider: Provider, account: Account, label: String?, signedIn: Boolean, snapshot: Snapshot?, error: String?, dark: Boolean,
+    onConnect: () -> Unit, onDisconnect: () -> Unit, onRename: () -> Unit,
 ) {
+    val added = account.slot > 0
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(provider.title + (snapshot?.plan?.let { " · $it" } ?: ""), style = MaterialTheme.typography.titleMedium)
-                if (signedIn) TextButton(onClick = onDisconnect) { Text("Disconnect") }
+                Column(Modifier.weight(1f)) {
+                    Text(provider.title + (snapshot?.plan?.let { " · $it" } ?: ""), style = MaterialTheme.typography.titleMedium)
+                    if (label != null) Text(label, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (label != null && (signedIn || added)) TextButton(onClick = onRename) { Text("Rename") }
+                // An added account is removed entirely; the first one stays as a "Connect" card.
+                if (signedIn || added) TextButton(onClick = onDisconnect) { Text(if (added) "Remove" else "Disconnect") }
             }
             if (!signedIn) {
-                Button(onClick = onConnect) { Text("Connect") }
+                Button(onClick = onConnect) { Text(if (added) "Sign in again" else "Connect") }
+                if (error != null) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             } else if (snapshot == null) {
                 Text(error ?: "Waiting for the first numbers...", style = MaterialTheme.typography.bodyMedium)
             } else {
@@ -227,6 +263,26 @@ private fun ProviderCard(
             }
         }
     }
+}
+
+/** Give an account a short name ("Work"), shown in the app and on the widget. Empty = no nickname. */
+@Composable
+private fun RenameDialog(current: String, hint: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Name this account") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("A short name shows best on the widget, like Work or Home. Leave it empty to use $hint.",
+                    style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(value = text, onValueChange = { text = it.take(20) }, singleLine = true,
+                    placeholder = { Text("Work") })
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 private fun pinWidget(context: Context) {

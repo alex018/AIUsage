@@ -24,15 +24,22 @@ two pools). A fourth service, DeepSeek
 - All of this is undocumented and can change at any time. If a service breaks, fix its parser in `Parsers.kt` first.
   The in-app diagnostic log (Copy log) keeps a short copy of the Gemini page text to help with that.
 - Google may block sign-in inside a WebView.
+- **Several accounts per service** (`Account.kt`). Slot 0 is the first account: the default WebView cookies and the old
+  store keys (`snap_claude`), so existing sign-ins keep working. Added slots (`claude~1`) each get their own WebView
+  profile (`androidx.webkit` `ProfileStore`, `WebViewFeature.MULTI_PROFILE`, WebView 110+): `Account.applyTo(webView)`
+  must run right after the WebView is made (sign-in page, its pop-ups and `WebFetcher`). A profile's cookies can only be
+  read on the main thread, so an added account's "signed in" is a stored flag, set by the sign-in screen and cleared on a
+  401. A new slot is saved only after its sign-in works. The scripts may return `who` (email or org name) to label accounts.
 
 ## Layout (`app/src/main/java/app/aiusage/`)
 | File | Job |
 |---|---|
 | `Providers.kt` | `Provider` enum: login URL, cookie check, JS to run, parser. **Add a service here.** |
+| `Account.kt` | One account of a service (slot, WebView profile, sign-in state, label) |
 | `Parsers.kt`, `Model.kt`, `Format.kt` | Pure Kotlin (page or JSON to `Snapshot`), unit-tested |
 | `Pace.kt` | "Even pace" (share of the window that has passed), status colours, runs-out time. Unit-tested |
 | `WebFetcher.kt` | Hidden WebView that runs the JS |
-| `Repo.kt`, `Store.kt` | Refresh all services; keep the last numbers and errors |
+| `Repo.kt`, `Store.kt` | Refresh all accounts; keep the last numbers, errors, added accounts and nicknames |
 | `RefreshWorker.kt` | WorkManager: every 15 minutes, and on demand |
 | `WidgetDraw.kt` | The ten widget looks, each drawn as one bitmap with Canvas (`WidgetStyle`), for 1 to 4 services |
 | `WidgetModel.kt` | Stored numbers (or demo numbers) to what the looks draw |

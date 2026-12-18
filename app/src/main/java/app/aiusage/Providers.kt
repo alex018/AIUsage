@@ -6,6 +6,16 @@ import android.webkit.CookieManager
 class NotSignedIn : Exception("Not signed in")
 class FetchFailed(message: String) : Exception(message)
 
+/** What a fetch got: the numbers, and who the site says is signed in (email or name; may be missing). */
+data class Fetched(val snapshot: Snapshot, val who: String?)
+
+/** Finds the signed-in email in the label of Google's account button (best effort). */
+private const val GOOGLE_EMAIL_JS = """function googleEmail(){
+                var e = document.querySelector('a[aria-label*="@"], button[aria-label*="@"], [data-email]');
+                var t = e ? (e.getAttribute('data-email') || e.getAttribute('aria-label') || '') : '';
+                var m = t.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/); return m ? m[0] : '';
+              }"""
+
 /** A service we can read usage from. Added one by one; the screens and the widget just loop over [ALL]. */
 enum class Provider(
     val id: String,
@@ -38,7 +48,7 @@ enum class Provider(
               if (!org) return {status:200, body:JSON.stringify({org:null, usage:null})};
               var u = await fetch('/api/organizations/' + org.uuid + '/usage', {credentials:'include'});
               if (u.status !== 200) return {status:u.status, body:''};
-              return {status:200, body:JSON.stringify({
+              return {status:200, who:String(org.name||'').replace(/'s Organi[sz]ation$/i, ''), body:JSON.stringify({
                 org:{capabilities:org.capabilities, tier:org.rate_limit_tier}, usage:await u.json()})};
             })()
         """.trimIndent(),
@@ -65,7 +75,7 @@ enum class Provider(
               var last = {status:-1, body:''};
               for (var i = 0; i < paths.length; i++) {
                 var r = await fetch(paths[i], {credentials:'include', headers:h});
-                if (r.status === 200) return {status:200, body:await r.text()};
+                if (r.status === 200) return {status:200, who:(session.user && session.user.email) || '', body:await r.text()};
                 last = {status:r.status, body:''};
               }
               return last;
@@ -85,13 +95,14 @@ enum class Provider(
         // Gemini usage tools read: data-test-id "gxu-currently" (short limit) and "gxu-weekly".
         script = """
             (async function(){
+              ${GOOGLE_EMAIL_JS}
               function block(sel, cls){ var e = document.querySelector(sel) || document.querySelector(cls); return e ? e.innerText : ''; }
               for (var i = 0; i < 40; i++) {
                 if (location.host.indexOf('accounts.google.com') >= 0 || /sign in|anmelden/i.test(document.title)) return {status:401, body:''};
                 var cur = block('[data-test-id="gxu-currently"]', '.gxu-currently');
                 var wk = block('[data-test-id="gxu-weekly"]', '.gxu-weekly');
                 var page = document.body ? document.body.innerText : '';
-                if (cur || wk || (i > 12 && /\d+\s*%/.test(page))) return {status:200, body:JSON.stringify({cur:cur, wk:wk, page:page.slice(0, 4000)})};
+                if (cur || wk || (i > 12 && /\d+\s*%/.test(page))) return {status:200, who:googleEmail(), body:JSON.stringify({cur:cur, wk:wk, page:page.slice(0, 4000)})};
                 await new Promise(function(r){ setTimeout(r, 500); });
               }
               return {status:404, body:''};
@@ -111,10 +122,11 @@ enum class Provider(
         startUrl = "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models",
         script = """
             (async function(){
+              ${GOOGLE_EMAIL_JS}
               var clicked = false;
               for (var i = 0; i < 50; i++) {
                 var page = document.body ? document.body.innerText : '';
-                if (/limit remaining/i.test(page) && /\d+\s*%/.test(page)) return {status:200, body:JSON.stringify({page:page.slice(0, 6000)})};
+                if (/limit remaining/i.test(page) && /\d+\s*%/.test(page)) return {status:200, who:googleEmail(), body:JSON.stringify({page:page.slice(0, 6000)})};
                 if (location.host.indexOf('accounts.google.com') >= 0) return {status:401, body:''};
                 if (i > 10 && /welcome to antigravity/i.test(page) && !/settings/i.test(page)) return {status:401, body:''};
                 // If the settings panel opened on another screen, open "Models".
@@ -131,18 +143,15 @@ enum class Provider(
         parse = Parsers::antigravity,
     );
 
-    /** The site's sign-in cookie is there. Gemini and Antigravity share Google's, so it can outlive a Disconnect. */
-    fun hasCookie(): Boolean =
-        CookieManager.getInstance().getCookie(cookieUrl)?.contains(cookieName) == true
+    /** The site's sign-in cookie is in [cm]. Gemini and Antigravity share Google's, so it can outlive a Disconnect. */
+    fun hasCookie(cm: CookieManager): Boolean = cm.getCookie(cookieUrl)?.contains(cookieName) == true
 
-    /** Connected: signed in on the site and not disconnected in the app. */
-    fun signedIn(c: Context): Boolean = hasCookie() && !Store.disconnected(c, this)
-
-    suspend fun fetch(context: Context, nowMs: Long = System.currentTimeMillis()): Snapshot {
-        if (!signedIn(context)) throw NotSignedIn()
+    /** Asks the site as [account]. */
+    suspend fun fetch(context: Context, account: Account, nowMs: Long = System.currentTimeMillis()): Fetched {
+        if (!account.signedIn(context)) throw NotSignedIn()
         Diag.init(context)
-        val r = WebFetcher(context).run(startUrl, script)
-        Diag.log("fetch ${id}: status ${r.status}, ${r.body.length} bytes")
+        val r = WebFetcher(context).run(startUrl, script, account)
+        Diag.log("fetch ${account.key}: status ${r.status}, ${r.body.length} bytes")
         // Gemini's page wording is not documented: keep a short copy of the numbers' text to fix the parser if needed.
         if (this == GEMINI && r.status == 200) Diag.log("gemini text: " + r.body.replace("\\n", " | ").take(500))
         if (this == ANTIGRAVITY && r.status == 200) Diag.log("antigravity text: " + r.body.replace("\\n", " | ")
@@ -151,21 +160,13 @@ enum class Provider(
             r.status == 401 -> throw NotSignedIn()
             r.status != 200 -> throw FetchFailed(
                 if (r.status == -2) "Timed out. Is the phone online?" else "$title answered HTTP ${r.status}. Blocked or signed out?")
-            else -> runCatching { parse(r.body, nowMs) }
+            else -> runCatching { Fetched(parse(r.body, nowMs), r.who.trim().take(80).ifEmpty { null }) }
                 .getOrElse { throw FetchFailed("Could not read the answer (${it.javaClass.simpleName}). The service may have changed.") }
         }
     }
 
-    /** Stop showing this service. Google's shared cookie is kept, so the other Google service stays connected. */
-    fun disconnect(c: Context) {
-        Store.setDisconnected(c, this, true)
-        signOut()
-        Store.clear(c, this)
-    }
-
-    /** Forget the sign-in for this service (cookies of its own site only). */
-    fun signOut() {
-        val cm = CookieManager.getInstance()
+    /** Forget the sign-in in [cm] for this service (cookies of its own site only). */
+    fun signOut(cm: CookieManager) {
         cm.getCookie(cookieUrl)?.split(';')?.forEach { part ->
             val name = part.substringBefore('=').trim()
             cm.setCookie(cookieUrl, "$name=; Max-Age=0; Path=/")
