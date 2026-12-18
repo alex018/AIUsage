@@ -25,12 +25,12 @@ object Store {
         prefs(c).edit().putLong("refreshDoneAt", at).apply()
     }
 
-    /** Which services a widget shows (at most two fit). Empty = the first two connected ones. */
-    fun services(c: Context, widgetId: Int): List<Provider> =
-        prefs(c).getString("services_$widgetId", null)?.split(',')?.mapNotNull { Provider.byId(it) }.orEmpty()
+    /** Which accounts a widget shows (keys, see [Account.key]). Empty = the first connected ones that fit. */
+    fun services(c: Context, widgetId: Int): List<Account> =
+        prefs(c).getString("services_$widgetId", null)?.split(',')?.mapNotNull { Account.parse(it) }.orEmpty()
 
-    fun setServices(c: Context, widgetId: Int, list: List<Provider>) {
-        prefs(c).edit().putString("services_$widgetId", list.joinToString(",") { it.id }).apply()
+    fun setServices(c: Context, widgetId: Int, list: List<Account>) {
+        prefs(c).edit().putString("services_$widgetId", list.joinToString(",") { it.key }).apply()
         changes.value++
     }
 
@@ -61,18 +61,62 @@ object Store {
         changes.value++
     }
 
-    fun snapshot(c: Context, p: Provider): Snapshot? =
-        prefs(c).getString("snap_${p.id}", null)?.let(Snapshot::fromJson)
+    fun snapshot(c: Context, a: Account): Snapshot? =
+        prefs(c).getString("snap_${a.key}", null)?.let(Snapshot::fromJson)
 
-    fun error(c: Context, p: Provider): String? = prefs(c).getString("err_${p.id}", null)
+    fun error(c: Context, a: Account): String? = prefs(c).getString("err_${a.key}", null)
 
-    fun save(c: Context, p: Provider, snapshot: Snapshot) {
-        prefs(c).edit().putString("snap_${p.id}", snapshot.toJson()).remove("err_${p.id}").apply()
+    fun save(c: Context, a: Account, snapshot: Snapshot) {
+        prefs(c).edit().putString("snap_${a.key}", snapshot.toJson()).remove("err_${a.key}").apply()
         changes.value++
     }
 
-    fun saveError(c: Context, p: Provider, message: String) {
-        prefs(c).edit().putString("err_${p.id}", message).apply()
+    fun saveError(c: Context, a: Account, message: String) {
+        prefs(c).edit().putString("err_${a.key}", message).apply()
+        changes.value++
+    }
+
+    /** The added accounts of a service (slot numbers; the first account, slot 0, is always there). */
+    fun slots(c: Context, p: Provider): List<Int> =
+        prefs(c).getString("slots_${p.id}", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.filter { it > 0 }.orEmpty()
+
+    fun addSlot(c: Context, p: Provider, slot: Int) {
+        val now = slots(c, p)
+        if (slot !in now) prefs(c).edit().putString("slots_${p.id}", (now + slot).joinToString(",")).apply()
+        changes.value++
+    }
+
+    /** Forget an added account and everything stored for it. */
+    fun removeSlot(c: Context, a: Account) {
+        prefs(c).edit().putString("slots_${a.provider.id}", (slots(c, a.provider) - a.slot).joinToString(","))
+            .remove("snap_${a.key}").remove("err_${a.key}").remove("in_${a.key}")
+            .remove("who_${a.key}").remove("name_${a.key}").apply()
+        changes.value++
+    }
+
+    /** Added accounts only: signed in (see [Account.signedIn]). */
+    fun signedIn(c: Context, a: Account): Boolean = prefs(c).getBoolean("in_${a.key}", false)
+
+    fun setSignedIn(c: Context, a: Account, on: Boolean) {
+        prefs(c).edit().putBoolean("in_${a.key}", on).apply()
+        changes.value++
+    }
+
+    /** Who the site says is signed in (an email or a name), to tell accounts apart. Kept on the phone only. */
+    fun who(c: Context, a: Account): String? = prefs(c).getString("who_${a.key}", null)
+
+    fun setWho(c: Context, a: Account, who: String?) {
+        if (who.isNullOrBlank() || who == who(c, a)) return
+        prefs(c).edit().putString("who_${a.key}", who).apply()
+        changes.value++
+    }
+
+    /** A short name the owner gave the account ("Work"). Shown in the app and on the widget. */
+    fun nickname(c: Context, a: Account): String? = prefs(c).getString("name_${a.key}", null)
+
+    fun setNickname(c: Context, a: Account, name: String?) {
+        val clean = name?.trim()?.take(20)
+        prefs(c).edit().apply { if (clean.isNullOrEmpty()) remove("name_${a.key}") else putString("name_${a.key}", clean) }.apply()
         changes.value++
     }
 
@@ -84,8 +128,8 @@ object Store {
         changes.value++
     }
 
-    fun clear(c: Context, p: Provider) {
-        prefs(c).edit().remove("snap_${p.id}").remove("err_${p.id}").apply()
+    fun clear(c: Context, a: Account) {
+        prefs(c).edit().remove("snap_${a.key}").remove("err_${a.key}").apply()
         changes.value++
     }
 }

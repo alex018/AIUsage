@@ -11,8 +11,8 @@ android {
         applicationId = "app.aiusage"
         minSdk = 26
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
-        versionCode = 23
-        versionName = "0.7.2"
+        versionCode = 25
+        versionName = "0.8.0"
     }
 
     buildTypes {
@@ -43,6 +43,7 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.work)
     implementation(libs.kotlinx.coroutines.android)
 
