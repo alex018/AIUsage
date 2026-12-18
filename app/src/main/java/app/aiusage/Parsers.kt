@@ -57,7 +57,34 @@ object Parsers {
             number(e, "utilization")?.let { notes += "Extra usage: ${Math.round(it)}% used" }
         }
 
+        notes += limitResets(usage, nowMs)
+
         return Snapshot("claude", claudePlan(org), meters, notes, nowMs)
+    }
+
+    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    /** "16 Dec, 12:59 pm" in the phone's time zone. */
+    fun shortDateTime(ms: Long): String {
+        val t = java.time.Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+        val h = (t.hour % 12).let { if (it == 0) 12 else it }
+        return "${t.dayOfMonth} ${MONTHS[t.monthValue - 1]}, $h:${t.minute.toString().padStart(2, '0')} ${if (t.hour < 12) "am" else "pm"}"
+    }
+
+    /** Free limit resets (usage?cedar_ember=1): how many are left and when they expire. */
+    private fun limitResets(usage: JSONObject, nowMs: Long): List<String> {
+        val grants = usage.optJSONObject("cedar_ember")?.optJSONArray("grants") ?: return emptyList()
+        val notes = mutableListOf<String>()
+        for (i in 0 until grants.length()) {
+            val g = grants.optJSONObject(i) ?: continue
+            val left = number(g, "resets_left")?.toInt()?.takeIf { it > 0 } ?: continue
+            val endsAt = time(g.opt("ends_at"))
+            if (endsAt != null && endsAt <= nowMs) continue
+            val total = number(g, "resets_total")?.toInt()?.takeIf { it > 0 }
+            val label = g.optString("label").trim().takeIf { it.isNotEmpty() && it != "null" } ?: "Limit reset"
+            notes += "$label: $left${total?.let { " of $it" } ?: ""} left" + (endsAt?.let { " · expires ${shortDateTime(it)}" } ?: "")
+        }
+        return notes
     }
 
     private val LEGACY_CLAUDE = listOf(

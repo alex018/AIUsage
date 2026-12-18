@@ -65,7 +65,7 @@ test("Claude chooses a chat-capable organization and omits account details", asy
       ? [{ uuid: "other", capabilities: ["api"] }, { uuid: "test-org", name: "Private account", capabilities: ["chat", "claude_pro"], rate_limit_tier: "pro" }]
       : { five_hour: { utilization: 38 } });
   }, () => readUsageInPage("claude"));
-  assert.equal(calls[1], "/api/organizations/test-org/usage");
+  assert.equal(calls[1], "/api/organizations/test-org/usage?cedar_ember=1");
   assert.deepEqual(result.body.org, { capabilities: ["chat", "claude_pro"], tier: "pro" });
   assert.ok(!JSON.stringify(result).includes("Private account"));
 });

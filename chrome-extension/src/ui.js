@@ -51,6 +51,9 @@ function renderProvider(provider, state, now, look, dashboard) {
   const groups = [...new Set(meters.map(meter => meter.group).filter(Boolean))];
   const main = groups.length ? meters : pick(meters);
   const extra = meters.filter(meter => !main.includes(meter));
+  // Free limit resets ("Free limit reset: 1 of 2 left · expires ...") show on the card itself; other notes stay in the dashboard.
+  const isReset = note => /^[^:]*\breset\b[^:]*: \d/i.test(note);
+  const resetNotes = (snapshot?.notes || []).filter(isReset), otherNotes = (snapshot?.notes || []).filter(note => !isReset(note));
   const poolTitle = group => ({ Gemini: "Gemini models", Claude: "Claude and GPT models" })[group] || `${group} models`;
   const limits = groups.length
     ? groups.map(group => `<div class="pool"><div class="pool-title">${escape(poolTitle(group))}</div>${renderLimits(pick(meters.filter(meter => meter.group === group)).toSorted((a, b) => (a.windowMs || 0) - (b.windowMs || 0)), saved, now, look)}</div>`).join("")
@@ -71,7 +74,8 @@ function renderProvider(provider, state, now, look, dashboard) {
       ${!state.enabled ? button("connect", provider.id, "Connect", "connect-button") : ""}</div>
     ${state.enabled ? `${dashboard ? `<div class="connection-line">${statusHtml}${snapshot ? `Updated ${updated}` : ""}</div>${errorBody}` : ""}
       ${snapshot ? (main.length ? limits : '<p class="empty-copy">No subscription limits were reported for this plan.</p>') : `<p class="empty-copy">${empty}</p>`}
-      ${dashboard && (extra.length || snapshot?.notes?.length) ? `<details class="extra"><summary>More usage details</summary>${extra.map(meter => renderMeter(meter, saved, now)).join("")}${(snapshot.notes || []).map(note => `<p class="note">${escape(note)}</p>`).join("")}</details>` : ""}`
+      ${snapshot && resetNotes.length ? resetNotes.map(note => `<p class="reset-note ${saved ? "saved" : ""}">↻ ${escape(note)}</p>`).join("") : ""}
+      ${dashboard && (extra.length || otherNotes.length) ? `<details class="extra"><summary>More usage details</summary>${extra.map(meter => renderMeter(meter, saved, now)).join("")}${otherNotes.map(note => `<p class="note">${escape(note)}</p>`).join("")}</details>` : ""}`
     : `<p class="connect-copy">Use your Chrome sign-in to see your limits.</p>`}
   </article>`;
 }
@@ -80,7 +84,9 @@ export async function mountApp(bridge) {
   const root = document.getElementById("app");
   const dashboard = new URLSearchParams(location.search).get("view") === "dashboard";
   document.body.classList.toggle("dashboard", dashboard);
-  let data = { providers: {}, version: "", look: "big" }, filter = "all", busy = false, notice = "", loading = true, choosingLook = false;
+  // Saved choice: "all" or "connected". Not chosen yet: show only connected services once there is one.
+  const savedFilter = () => { try { return window.localStorage.getItem("aiusage.filter"); } catch { return null; } };
+  let data = { providers: {}, version: "", look: "big" }, filter = savedFilter(), busy = false, notice = "", loading = true, choosingLook = false;
   let renderQueued = false, stopped = false;
   function draw() {
     if (stopped) return;
@@ -96,18 +102,23 @@ export async function mountApp(bridge) {
     const summary = !connected ? "Your limits, at a glance." : incomplete ? "Let’s get you up to date." : !worst ? "You’re connected." : { good: "Room to keep creating.", warn: "Keep an eye on your pace.", bad: "A good moment to slow down." }[worst.status];
     const subtitle = !connected ? "Connect your accounts to see your usage."
       : `${connected} of ${PROVIDERS.length} connected${incomplete ? " · Refresh needed" : " · All up to date"}`;
-    const visible = PROVIDERS.filter(provider => filter !== "connected" || data.providers[provider.id]?.enabled);
+    const showAll = filter === "all" || (filter !== "connected" && !connected);
+    const visible = PROVIDERS.filter(provider => showAll || data.providers[provider.id]?.enabled);
+    const hidden = PROVIDERS.length - visible.length;
+    // The filters hide when the popup is full, so the footer also offers the switch.
+    const toggle = hidden ? `<button class="hidden-toggle" data-action="filter" data-id="all" title="Show services that are not connected">Unhide</button>`
+      : showAll && connected && connected < PROVIDERS.length ? '<button class="hidden-toggle" data-action="filter" data-id="connected" title="Hide services that are not connected">Hide unused</button>' : "";
     const visibleRows = visible.reduce((sum, provider) => sum + (data.providers[provider.id]?.enabled ? providerRows(provider) : 1), 0);
     const many = visibleRows > 3;
     const refreshing = busy || states.some(state => state.refreshing && now - state.lastAttemptMs < 90_000);
     root.innerHTML = `<header class="app-header"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AIUsage</span></div>
       <div class="header-actions"><span class="private-label">${icons.shield} On your device</span><button class="icon-button" data-action="choose-looks" title="Choose your look" aria-label="Choose your look">${icons.looks}</button>${!dashboard ? `<button class="icon-button" data-action="expand" title="Open dashboard" aria-label="Open dashboard">${icons.expand}</button>` : ""}</div></header>
       <main><section class="overview"><div class="eyebrow">YOUR AI, IN BALANCE</div><h1>${summary}</h1><p>${subtitle}</p></section>
-      <div class="list-toolbar"><div class="filters" aria-label="Service filter"><button data-action="filter" data-id="all" aria-pressed="${filter === "all"}">All services</button><button data-action="filter" data-id="connected" aria-pressed="${filter === "connected"}">Connected <span>${connected}</span></button></div><span class="service-count">${String(visible.length).padStart(2, "0")} SERVICES</span></div>
+      <div class="list-toolbar"><div class="filters" aria-label="Service filter"><button data-action="filter" data-id="all" aria-pressed="${showAll}">All services</button><button data-action="filter" data-id="connected" aria-pressed="${!showAll}">Connected <span>${connected}</span></button></div><span class="service-count">${String(visible.length).padStart(2, "0")} SERVICES</span></div>
       ${notice ? `<p class="notice" role="alert">${escape(notice)}</p>` : ""}
       <div class="services ${many ? "many" : ""}" aria-busy="${loading}">${visible.map(provider => renderProvider(provider, data.providers[provider.id] || {}, now, look, dashboard)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
       <p class="pace-explainer">${look === "batteries" ? "Battery charge shows usage left · Colour shows your pace" : ["traffic", "one_number"].includes(look) ? "Colour shows your pace · Hover over a limit for details" : '<span class="pace-sample"></span> Dotted mark = even pace · Hover for details'}</p>
-      </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span></div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh"${data.providers.antigravity?.enabled ? ' title="Opens Antigravity briefly in the foreground"' : ""} ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
+      </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span>${toggle}</div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh"${data.providers.antigravity?.enabled ? ' title="Opens Antigravity briefly in the foreground"' : ""} ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
     root.classList.toggle("many", !dashboard && many);
     fitAll();
   }
@@ -140,7 +151,7 @@ export async function mountApp(bridge) {
     const target = event.target.closest("button[data-action]");
     if (!target || target.disabled) return;
     const action = target.dataset.action, id = target.dataset.id;
-    if (action === "filter") { filter = id; draw(); return; }
+    if (action === "filter") { filter = id; try { window.localStorage.setItem("aiusage.filter", id); } catch {} draw(); return; }
     if (action === "choose-looks") { choosingLook = true; draw(); root.querySelector('[data-action="close-looks"]').focus(); return; }
     if (action === "close-looks") { choosingLook = false; draw(); root.querySelector('[data-action="choose-looks"]').focus(); return; }
     if (action === "copy-debug") {

@@ -72,6 +72,8 @@ summary::-webkit-details-marker { display: none; }
 .extra { border-top: 1px solid var(--border); margin-top: 15px; padding-top: 11px; }
 .extra > summary { color: var(--muted); font-size: 9px; cursor: pointer; list-style: none; }
 .extra > summary::after { content: "+"; float: right; }.extra[open] > summary::after { content: "−"; }.extra[open] > summary { margin-bottom: 14px; }
+.reset-note { font-size: 9px; line-height: 1.4; color: var(--muted); margin: 8px 0 0; overflow-wrap: anywhere; }
+.reset-note.saved { opacity: .6; }
 .note { font-size: 10px; line-height: 1.6; color: var(--muted); margin: 10px 0 0; overflow-wrap: anywhere; }
 .pace-explainer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; color: var(--subtle); font-size: 8px; line-height: 1.7; margin: 15px 0 18px; }
 .pace-sample { display: inline-block; height: 8px; border-left: 2px dotted var(--muted); margin-right: 2px; }
@@ -87,6 +89,8 @@ footer { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: ce
 .dashboard #app { max-width: 1100px; margin: 48px auto; }
 .dashboard .services { grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); align-items: start; gap: 16px; }
 .dashboard .overview { padding-top: 44px; padding-bottom: 34px; }.dashboard h1 { font-size: 34px; }.dashboard .pace-explainer { margin: 24px 0; }
+.hidden-toggle { margin-left: 8px; border: 0; border-radius: 6px; padding: 3px 6px; background: var(--panel-hover); color: var(--muted); font-size: 9px; cursor: pointer; }
+.hidden-toggle:hover { color: var(--text); }
 .dashboard footer { position: static; margin-top: 20px; border-bottom: 1px solid var(--border); }
 
 /* The popup reserves three rows within Chrome's 600 px maximum. Details and

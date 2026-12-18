@@ -12,6 +12,7 @@ const snapshot = (overrides = {}) => ({ provider: "claude", plan: "Pro", fetched
 ], ...overrides });
 async function setup(providers = {}, suffix = "", initialLook = "big") {
   const dom = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', { url: `https://extension.test/popup.html${suffix}` });
+  dom.window.localStorage.clear();
   const old = { document: globalThis.document, window: globalThis.window, location: globalThis.location };
   Object.assign(globalThis, { document: dom.window.document, window: dom.window, location: dom.window.location });
   const messages = [], listeners = new Set();
@@ -116,7 +117,8 @@ test("a first refresh failure is not mislabeled as a saved reading or a sign-in 
     assert.match(card.querySelector(".status").textContent, /Refresh failed/);
     assert.doesNotMatch(card.textContent, /Saved reading|Finish signing in/);
     assert.match(card.querySelector(".error-details").textContent, /did not become ready/);
-    assert.equal(ui.doc.querySelectorAll(".service-card").length, PROVIDERS.length);
+    // Services that are not connected stay out of the way once one is connected.
+    assert.equal(ui.doc.querySelectorAll(".service-card").length, 1);
   } finally { ui.cleanup(); }
 });
 
@@ -138,12 +140,12 @@ test("appearance chooser offers all ten Android looks and sends the selected pre
   } finally { ui.cleanup(); }
 });
 
-test("all ten looks keep every service and all six primary limits in the popup", async () => {
+test("all ten looks keep every connected service and all six primary limits in the popup", async () => {
   for (const look of LOOKS) {
     const ui = await setup(Object.fromEntries(["claude", "codex", "gemini"].map(id => [id, { enabled: true, snapshot: snapshot({ provider: id }), lastAttemptMs: now }])), "", look.id);
     try {
       assert.equal(ui.doc.querySelector('#app').dataset.look, look.id);
-      assert.equal(ui.doc.querySelectorAll('.service-card').length, PROVIDERS.length);
+      assert.equal(ui.doc.querySelectorAll('.service-card').length, 3);
       assert.equal(ui.doc.querySelectorAll('.services [role="progressbar"]').length, 6, look.title);
       for (const card of ui.doc.querySelectorAll('.service-card:not(.disconnected)')) {
         assert.match(card.textContent, /5-hour/);
@@ -198,6 +200,20 @@ test("provider plan, note, error and label text cannot inject HTML", async () =>
   } finally { ui.cleanup(); }
 });
 
+test("free limit resets show on the popup card, not hidden in the dashboard details", async () => {
+  const notes = ["Free limit reset: 1 of 2 left · expires 16 Dec, 12:59 pm", "Credits left: 12.50"];
+  for (const suffix of ["", "?view=dashboard"]) {
+    const ui = await setup({ claude: { enabled: true, lastAttemptMs: now, snapshot: snapshot({ notes }) } }, suffix);
+    try {
+      const reset = ui.doc.querySelector(".service-card.claude .reset-note");
+      assert.ok(reset, `reset note missing (${suffix || "popup"})`);
+      assert.match(reset.textContent, /1 of 2 left · expires 16 Dec, 12:59 pm/);
+      assert.equal(ui.doc.querySelectorAll(".reset-note").length, 1);
+      assert.doesNotMatch(ui.doc.querySelector(".extra")?.textContent || "", /Free limit reset/);
+    } finally { ui.cleanup(); }
+  }
+});
+
 test("extra limits stay available, and dashboard mode uses the same readings", async () => {
   const extra = { label: "Weekly Sonnet", percent: 91, resetsAtMs: now + 86400000, windowMs: 604800000 };
   const ui = await setup({ claude: { enabled: true, lastAttemptMs: now, snapshot: snapshot({ meters: [...snapshot().meters, extra], notes: ["Credits left: 12.50"] }) } }, "?view=dashboard");
@@ -210,7 +226,7 @@ test("extra limits stay available, and dashboard mode uses the same readings", a
   } finally { ui.cleanup(); }
 });
 
-test("Antigravity shows both pools, each with its 5-hour and weekly limit, and four cards scroll", async () => {
+test("Antigravity shows both pools, each with its 5-hour and weekly limit, and alone it needs no compact fit", async () => {
   const pools = { provider: "antigravity", plan: "AI Pro", fetchedAtMs: now, notes: [], meters: [
     { label: "Weekly", percent: 7, resetsAtMs: now + 6 * 86400000, windowMs: 604800000, group: "Gemini" },
     { label: "5-hour", percent: 6, resetsAtMs: now + 7320000, windowMs: 18000000, group: "Gemini" },
@@ -225,6 +241,9 @@ test("Antigravity shows both pools, each with its 5-hour and weekly limit, and f
     assert.equal(card.querySelectorAll('.pace-mark').length, 4);
     // 5-hour first in each pool, like the other services
     assert.match(card.querySelector(".pool").textContent, /5-hour[\s\S]*Weekly/);
+    assert.ok(!ui.doc.querySelector(".services").classList.contains("many"));
+    await ui.click("footer .hidden-toggle");
+    assert.equal(ui.doc.querySelectorAll(".service-card").length, PROVIDERS.length);
     assert.ok(ui.doc.querySelector(".services").classList.contains("many"));
   } finally { ui.cleanup(); }
 });
@@ -252,5 +271,26 @@ test("Antigravity 0% used without reset timestamp says Full limit available, and
     assert.equal(ui.doc.querySelectorAll(".service-card").length, 3);
     // 3 cards including 2-pool Antigravity = 4 limit rows, so compact .many layout stays active.
     assert.ok(ui.doc.querySelector(".services").classList.contains("many"));
+  } finally { ui.cleanup(); }
+});
+
+test("disconnected services hide once one is connected; the footer can show them again and the choice is kept", async () => {
+  const providers = {
+    claude: { enabled: true, snapshot: snapshot(), lastAttemptMs: now },
+    antigravity: { enabled: true, snapshot: snapshot({ provider: "antigravity" }), lastAttemptMs: now },
+  };
+  let ui = await setup(providers);
+  try {
+    assert.equal(ui.doc.querySelector(".service-card.gemini"), null);
+    const toggle = ui.doc.querySelector("footer .hidden-toggle");
+    assert.equal(toggle.textContent, "Unhide");
+    await ui.click("footer .hidden-toggle");
+    assert.ok(ui.doc.querySelector('.service-card.gemini [data-action="connect"]'));
+    assert.equal(ui.doc.querySelector("footer .hidden-toggle").textContent, "Hide unused");
+    assert.equal(ui.doc.defaultView.localStorage.getItem("aiusage.filter"), "all");
+    await ui.click("footer .hidden-toggle");
+    assert.equal(ui.doc.querySelectorAll(".service-card").length, 2);
+    await ui.click('[data-action="disconnect"][data-id="claude"]');
+    assert.equal(ui.doc.querySelector(".service-card.claude"), null);
   } finally { ui.cleanup(); }
 });

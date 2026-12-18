@@ -9,7 +9,9 @@ two pools). A fourth service, DeepSeek
 - You sign in **on the real claude.ai / chatgpt.com / gemini.google.com** inside the app (`LoginActivity`, a WebView).
 - A hidden WebView (`WebFetcher`) runs a `fetch()` against the site's own pages with that sign-in's cookies.
   Plain HTTP gets `403` from Cloudflare, so do not replace this with OkHttp.
-- Claude: `/api/organizations`, then `/api/organizations/{id}/usage`.
+- Claude: `/api/organizations`, then `/api/organizations/{id}/usage?cedar_ember=1`. Without `cedar_ember=1`,
+  `cedar_ember` (free limit resets: `grants[].resets_left`, `resets_total`, `ends_at`) is null. Resets become a note;
+  the extension shows them on the Claude card.
   ChatGPT: `/api/auth/session` (gives an access token), then `/backend-api/wham/usage`.
   Gemini: the page `gemini.google.com/usage`; its text is split at the "Current usage" and "Weekly limit" headings
   (the weekly reset line is above its percent). `Parsers.parseReset` understands several wordings of the reset time.
@@ -62,7 +64,7 @@ Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; 
 - `src/controller.js` owns local storage, refresh concurrency, 15-minute alarms and the badge; `src/background.js` wires events.
 - `src/ui.js`, `popup.css` and `popup.html` render the popup and expanded dashboard. Treat all provider text as untrusted.
 - `src/looks.js` ports all ten Android `WidgetStyle` looks. Store the selection in local `appearance.look`. Three service
-  cards fit the 580 px popup; with more (`.services.many`) the subtitle and filters hide and `fitAll()` in `ui.js` zooms the cards down until all fit (no scrolling); errors and look selection overlay it, and extra usage is in the dashboard.
+  cards fit the 580 px popup; with more (`.services.many`) the subtitle and filters hide and `fitAll()` in `ui.js` zooms the cards down until all fit (no scrolling); errors and look selection overlay it, and extra usage is in the dashboard. Once one service is connected, the others hide (a footer `Hide unused` / `Unhide` button switches; choice kept in `localStorage`).
 - Tab readiness means a usable DOM, not a fully loaded tab. Use `injectImmediately` for readiness probes and usage
   reads; prefer the usage page and skip frozen tabs and public artifacts. Do not wait on stalled page subresources.
 - Disconnect erases extension readings and stops refresh; leave Chrome's website cookies alone. Failed refreshes retain

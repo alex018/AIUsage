@@ -19,7 +19,7 @@ export async function readUsageInPage(id, pageDeadline) {
       if (!Array.isArray(organizations.body)) return { status: 422 };
       const org = organizations.body.find(org => org.capabilities?.includes("chat")) || organizations.body[0];
       if (!org?.uuid) return { status: 422 };
-      const usage = await json(await request(`/api/organizations/${encodeURIComponent(org.uuid)}/usage`));
+      const usage = await json(await request(`/api/organizations/${encodeURIComponent(org.uuid)}/usage?cedar_ember=1`)); // cedar_ember=1 adds free limit resets
       return usage.status === 200
         ? { status: 200, body: { org: { capabilities: org.capabilities, tier: org.rate_limit_tier }, usage: usage.body } }
         : { status: usage.status };

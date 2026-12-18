@@ -60,7 +60,25 @@ export function parseClaude(root, now = Date.now()) {
   }
   const extra = usage.extra_usage;
   if (extra?.is_enabled && number(extra, "utilization") !== null) notes.push(`Extra usage: ${Math.round(number(extra, "utilization"))}% used`);
+  notes.push(...limitResets(usage, now));
   return snapshot("claude", title(plan), meters, notes, now);
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export function shortDateTime(ms) {
+  const d = new Date(ms), h = d.getHours() % 12 || 12;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${h}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "am" : "pm"}`;
+}
+// Free limit resets (usage?cedar_ember=1): how many are left and when they expire.
+function limitResets(usage, now) {
+  const notes = [];
+  for (const grant of Array.isArray(usage.cedar_ember?.grants) ? usage.cedar_ember.grants : []) {
+    const left = number(grant, "resets_left"), total = number(grant, "resets_total"), endsAt = timestamp(grant?.ends_at);
+    if (!left || left < 0 || (endsAt !== null && endsAt <= now)) continue;
+    const label = typeof grant.label === "string" && grant.label.trim() ? grant.label.trim() : "Limit reset";
+    notes.push(`${label}: ${left}${total ? ` of ${total}` : ""} left${endsAt === null ? "" : ` · expires ${shortDateTime(endsAt)}`}`);
+  }
+  return notes;
 }
 
 export function windowLabel(seconds, primary) {

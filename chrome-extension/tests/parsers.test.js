@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseAntigravity, parseClaude, parseCodex, parseGemini, parseReset, timestamp } from "../src/parsers.js";
+import { parseAntigravity, parseClaude, parseCodex, parseGemini, parseReset, shortDateTime, timestamp } from "../src/parsers.js";
 import { assess, paceStatus, worstMeter, duration } from "../src/pace.js";
 
 const now = new Date(2026, 10, 21, 12, 0).getTime();
@@ -30,6 +30,21 @@ test("Claude legacy shape skips null and malformed values; free plans may have n
   assert.deepEqual(result.meters.map(m => m.percent), [12, 40]);
   assert.deepEqual(parseClaude({ org: {}, usage: {} }, now).meters, []);
   assert.throws(() => parseClaude({ usage: null }), /did not return usage/);
+});
+
+test("Claude free limit resets show how many are left and when they expire", () => {
+  const at = Date.parse("2026-12-15T06:00:00Z"), ends = "2026-12-16T04:59:00+00:00";
+  const usage = { cedar_ember: { grants: [
+    { label: "Free limit reset", resets_total: 2, resets_left: 1, ends_at: ends },
+    { label: "Used up", resets_total: 1, resets_left: 0, ends_at: ends },
+    { label: "Expired", resets_total: 1, resets_left: 1, ends_at: "2026-12-01T00:00:00Z" },
+    { resets_left: "2" },
+  ] } };
+  assert.deepEqual(parseClaude({ org: {}, usage }, at).notes,
+    [`Free limit reset: 1 of 2 left · expires ${shortDateTime(Date.parse(ends))}`, "Limit reset: 2 left"]);
+  assert.equal(shortDateTime(new Date(2026, 11, 16, 12, 59).getTime()), "16 Dec, 12:59 pm");
+  assert.equal(shortDateTime(new Date(2026, 0, 2, 0, 5).getTime()), "2 Jan, 12:05 am");
+  assert.deepEqual(parseClaude({ org: {}, usage: { cedar_ember: null } }, at).notes, []);
 });
 
 test("Codex handles snake case, absolute resets, review limits and credits", () => {
