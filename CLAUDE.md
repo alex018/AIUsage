@@ -1,6 +1,6 @@
 # AIUsage: notes for contributors and coding agents
 
-Android app and home-screen widget that show how much of your AI subscription limits you have used
+Android app and home-screen widget (plus a Chrome extension and a Windows app) that show how much of your AI subscription limits you have used
 (Claude Code, ChatGPT Codex, Gemini and Google Antigravity: a short window and a weekly one each; Antigravity has
 two pools). A fourth service, DeepSeek
 (account balance), is planned.
@@ -79,6 +79,23 @@ Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; 
   unpacked folder under `chrome-extension/build/`, excluding tests, preview fixtures, dependencies and scripts.
 - `npm run preview` serves `tests/preview.html` on port 8765 with explicitly labeled sample data only.
 - Extension-only changes do not need an Android version bump. For an extension release, bump manifest/package/lock versions.
+
+## Desktop app (`desktop/`)
+
+Electron tray app for Windows (also runs on a Mac). It mounts the extension's panel (`ui.js` with `bridge.desktop`)
+and reuses `parsers.js`, `pace.js`, `looks.js`, `providers.js` and `page-fetch.js`, copied to `app/shared/` by
+`npm run sync` (not committed): change them in `chrome-extension/`.
+
+- Like Android, every account signs in on the real site in its own Electron partition (`persist:aiusage-<id>`), so a
+  service can have several separate logins. First accounts are `claude`; added ones `claude~1`.
+- `main/site.js`: sign-in window (closes itself once the sign-in cookie is there, same cookies as `Providers.kt`) and a
+  hidden window that runs `readUsageInPage` in an isolated world. No sign-in cookie means 401 without a request
+  (signed-out Claude answers 403). Antigravity's window is shown fully transparent, because it only draws when visible.
+- `main/controller.js` answers the extension's panel messages; `main/main.js` has the tray, panel, IPC (own pages only)
+  and the 15-minute timer. Do not change the user agent to get past Google's block on embedded sign-in.
+- `npm test`, `npm run smoke` (sample data; pictures of the panel), `npm run build:win` (NSIS installer and zip, built on
+  a Mac: `scripts/after-pack.cjs` sets the exe icon with resedit instead of Wine). Own version in `desktop/package.json`.
+- Electron's install script must be allowed (`allowScripts` in `package.json`, npm 11).
 
 ## Android commands
 | What | Command |

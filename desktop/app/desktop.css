@@ -1,0 +1,3 @@
+/* The extension's popup is 400 px wide with Chrome's popup height; the app window is the same size. */
+body:not(.dashboard) { height: 100vh; overflow: hidden; }
+body.dashboard { width: auto; }

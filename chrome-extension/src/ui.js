@@ -45,7 +45,8 @@ function renderProvider(provider, state, now, look, dashboard, account = {}) {
     ? (snapshot ? STATUS[status]?.label || "Connected" : "Not synced") : "Not connected";
   const menu = state.enabled ? `<details class="service-menu"><summary aria-label="Manage ${provider.name}${account.label ? ` · ${escape(account.label)}` : ""}" title="Manage ${provider.name}">•••</summary><div class="menu-items">
     ${button("open", id, "Open usage page")}${button("refresh", id, "Refresh usage", "text-button", refreshing)}${state.debug ? button("copy-debug", id, "Copy debug info") : ""}${!dashboard ? button("expand", id, "View full dashboard") : ""}${(account.addable || []).map(item => `<button class="text-button" data-action="add-account" data-id="${id}"${item.ref ? ` data-ref="${escape(item.ref)}"` : ""}>${escape(item.label)}</button>`).join("")}${button("disconnect", id, account.extra ? "Remove this account" : "Disconnect", "text-button danger")}
-    <p>${account.extra ? "Remove stops showing this account." : "Disconnect clears saved usage."}<br>Your website sign-in stays active.</p></div></details>` : "";
+    <p>${account.desktop ? "Signs this account out of AIUsage only.<br>Other accounts and your browser stay signed in."
+      : `${account.extra ? "Remove stops showing this account." : "Disconnect clears saved usage."}<br>Your website sign-in stays active.`}</p></div></details>` : "";
   const pick = list => {
     const primary = list.filter(meter => !meter.label.startsWith("Code review") && (meter.windowMs === 18000000 || meter.label === "Weekly"));
     return primary.length ? primary : list.slice(0, 2);
@@ -79,7 +80,7 @@ function renderProvider(provider, state, now, look, dashboard, account = {}) {
       ${snapshot ? (main.length ? limits : '<p class="empty-copy">No subscription limits were reported for this plan.</p>') : `<p class="empty-copy">${empty}</p>`}
       ${snapshot && resetNotes.length ? resetNotes.map(note => `<p class="reset-note ${saved ? "saved" : ""}">↻ ${escape(note)}</p>`).join("") : ""}
       ${dashboard && (extra.length || otherNotes.length) ? `<details class="extra"><summary>More usage details</summary>${extra.map(meter => renderMeter(meter, saved, now)).join("")}${otherNotes.map(note => `<p class="note">${escape(note)}</p>`).join("")}</details>` : ""}`
-    : `<p class="connect-copy">Use your Chrome sign-in to see your limits.</p>`}
+    : `<p class="connect-copy">${account.desktop ? "Sign in on the real site to see your limits." : "Use your Chrome sign-in to see your limits."}</p>`}
   </article>`;
 }
 
@@ -87,7 +88,7 @@ function renderProvider(provider, state, now, look, dashboard, account = {}) {
  * The cards to draw, in order: [{ id, provider, state, label, extra, addable }]. Every service's first account is
  * always there (even before the first state arrives); added accounts follow their service.
  */
-export function accountCards(providers = {}) {
+export function accountCards(providers = {}, { desktop = false } = {}) {
   const ids = [...new Set([...PROVIDERS.map(provider => provider.id), ...Object.keys(providers)])]
     .filter(id => providerById(baseId(id)))
     .sort((a, b) => PROVIDERS.findIndex(p => p.id === baseId(a)) - PROVIDERS.findIndex(p => p.id === baseId(b)));
@@ -97,10 +98,12 @@ export function accountCards(providers = {}) {
     const position = siblings.indexOf(id) + 1;
     const extra = id !== provider.id;
     const label = siblings.length > 1
-      ? state.account?.name || state.who || (isGoogle(provider) && extra ? `Google account ${(state.account?.authuser || 0) + 1}` : `Account ${position}`)
+      ? state.account?.name || state.who || (!desktop && isGoogle(provider) && extra ? `Google account ${(state.account?.authuser || 0) + 1}` : `Account ${position}`)
       : "";
     let addable = [];
-    if (!extra && state.enabled) {
+    // The desktop app keeps a separate sign-in per account, so any service can add another account.
+    if (desktop) addable = !extra && state.enabled ? [{ label: `Add another ${provider.name} account` }] : [];
+    else if (!extra && state.enabled) {
       if (isGoogle(provider)) addable = [{ label: "Add another Google account" }];
       else {
         const taken = siblings.map(other => providers[other]?.account).filter(Boolean);
@@ -108,13 +111,15 @@ export function accountCards(providers = {}) {
           .map(item => ({ ref: item.org || item.accountId, label: `Add ${item.name}` }));
       }
     }
-    return { id, provider, state, label, extra, addable };
+    return { id, provider, state, label, extra, addable, desktop };
   });
 }
 
 export async function mountApp(bridge) {
   const root = document.getElementById("app");
   const dashboard = new URLSearchParams(location.search).get("view") === "dashboard";
+  // The Windows/Mac app (desktop/) mounts the same panel; it signs in per account instead of using Chrome's sign-ins.
+  const desktop = Boolean(bridge.desktop);
   document.body.classList.toggle("dashboard", dashboard);
   // Saved choice: "all" or "connected". Not chosen yet: show only connected services once there is one.
   const savedFilter = () => { try { return window.localStorage.getItem("aiusage.filter"); } catch { return null; } };
@@ -132,7 +137,7 @@ export async function mountApp(bridge) {
     const worst = worstMeter(fresh.flatMap(state => state.snapshot.meters), now);
     const incomplete = states.some(state => state.enabled && (state.error || !state.snapshot || now - state.snapshot.fetchedAtMs >= STALE_MS || state.snapshot.meters.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now)));
     const summary = !connected ? "Your limits, at a glance." : incomplete ? "Let’s get you up to date." : !worst ? "You’re connected." : { good: "Room to keep creating.", warn: "Keep an eye on your pace.", bad: "A good moment to slow down." }[worst.status];
-    const cards = accountCards(data.providers);
+    const cards = accountCards(data.providers, { desktop });
     const subtitle = !connected ? "Connect your accounts to see your usage."
       : `${connected} of ${cards.length} connected${incomplete ? " · Refresh needed" : " · All up to date"}`;
     const showAll = filter === "all" || (filter !== "connected" && !connected);
@@ -225,7 +230,7 @@ export async function mountApp(bridge) {
   try {
     await load();
     // Cached readings render first; refresh in the worker survives closing the popup.
-    const due = accountCards(data.providers).filter(({ state }) => {
+    const due = accountCards(data.providers, { desktop }).filter(({ state }) => {
       if (!state?.enabled) return false;
       const now = Date.now();
       const expired = state.snapshot?.meters?.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now);

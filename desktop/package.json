@@ -1,0 +1,74 @@
+{
+  "name": "aiusage-desktop",
+  "productName": "AIUsage",
+  "version": "0.1.0",
+  "description": "Your Claude, ChatGPT Codex, Gemini and Antigravity subscription usage in the Windows tray, with several accounts per service.",
+  "private": true,
+  "type": "module",
+  "main": "main/main.js",
+  "license": "MIT",
+  "scripts": {
+    "sync": "node scripts/sync-shared.mjs",
+    "start": "npm run sync && electron .",
+    "test": "npm run sync && node --test tests/*.test.js",
+    "smoke": "npm run sync && electron . --smoke",
+    "icons": "python3 scripts/make-icons.py",
+    "build:win": "npm run sync && electron-builder --win --x64",
+    "build:mac": "npm run sync && electron-builder --mac --dir"
+  },
+  "build": {
+    "appId": "app.aiusage.desktop",
+    "productName": "AIUsage",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main/**",
+      "app/**",
+      "build/icon.png",
+      "build/tray.png",
+      "build/tray@2x.png",
+      "package.json"
+    ],
+    "afterPack": "scripts/after-pack.cjs",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "artifactName": "AIUsage-Windows-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "AIUsage-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": "dir",
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "identity": null
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
+    "resedit": "^2.0.3"
+  },
+  "allowScripts": {
+    "electron@45.8.1": true
+  },
+  "author": "AIUsage contributors"
+}

@@ -32,6 +32,12 @@ To install, open `chrome://extensions`, enable **Developer mode**, choose **Load
 [`chrome-extension`](chrome-extension) folder. Pin **AIUsage**, open it, and click **Connect** for each service.
 Sign in on the service's website, then open the popup and click **Refresh all**.
 
+## Windows app
+
+The [Windows app](desktop/README.md) puts the same panel in the Windows tray. Like the Android app, you sign in on
+the real sites inside it, and every account has its own storage, so it can show several Claude, Codex, Gemini or
+Antigravity accounts at once. It runs on a Mac too.
+
 ## How it works
 On Android, you sign in on the real sites inside the app. A hidden WebView then asks each site's own pages for your usage,
 the same way the site's usage page does, and the numbers are drawn onto the widget. Nothing leaves your phone.
