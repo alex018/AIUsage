@@ -209,3 +209,25 @@ test("Antigravity retries a read if its new popup navigates during injection", a
   assert.equal(result.status, 200);
   assert.equal(reads, 2);
 });
+
+test("an added Google account opens and reuses only its own /u/N/ page", async () => {
+  const gemini = PROVIDERS.find(provider => provider.id === "gemini");
+  assert.equal(isReusableTabUrl("https://gemini.google.com/u/2/usage", gemini, { authuser: 2 }), true);
+  assert.equal(isReusableTabUrl("https://gemini.google.com/usage", gemini, { authuser: 2 }), false);
+  assert.equal(isReusableTabUrl("https://gemini.google.com/u/1/usage", gemini, { authuser: 2 }), false);
+  assert.equal(isReusableTabUrl("https://antigravity.google.com/u/1/remote?settingsScreen=Models", antigravity, { authuser: 1 }), true);
+  assert.equal(isReusableTabUrl("https://antigravity.google.com/remote?settingsScreen=Models", antigravity, { authuser: 1 }), false);
+  const created = [];
+  const api = {
+    tabs: {
+      async query() { return [{ id: 1, url: "https://gemini.google.com/usage", status: "complete" }]; },
+      async get(id) { return { id, url: "https://gemini.google.com/u/2/usage", status: "complete", active: false }; },
+      async create(options) { created.push(options); return { id: 7, ...options }; },
+      async remove() {},
+    },
+    scripting: { async executeScript(options) { return [{ result: { status: 200, body: {}, args: options.args } }]; } },
+  };
+  const result = await createFetcher(api).fetch(gemini, {}, { authuser: 2 });
+  assert.equal(created[0].url, "https://gemini.google.com/u/2/usage");
+  assert.deepEqual(result.args, ["gemini", null, { authuser: 2 }]);
+});

@@ -48,7 +48,14 @@ appearance. Reopen the popup after reloading and check the version in its footer
   A detected sign-out clears that service's readings and pauses scheduled refreshes until you sign in and refresh.
 - The badge shows the most concerning current limit's percent used. Grey means one or more readings need refreshing;
   `!` means no current reading is available. This compares limit pressure, not a combined percentage across services.
-- Use a service's **••• → Disconnect** to stop collection and erase its saved usage. This leaves your website
+- **Several accounts.** A Chrome profile is signed in to one Claude and one ChatGPT account at a time, so the extension
+  adds what that sign-in can see: in **••• → Add …**, other Claude organizations (for example a Team plan) and other
+  ChatGPT workspaces. For Gemini and Antigravity, **••• → Add another Google account** reads Chrome's second, third…
+  signed-in Google account (`/u/1/`, `/u/2/`). If Chrome has no such account, Google shows an account that is already
+  on screen, and that card says so. Each account gets its own card, named by organization, workspace or email.
+  For two separate Claude or ChatGPT logins, use a second Chrome profile with the extension.
+- Use a service's **••• → Disconnect** to stop collection and erase its saved usage (with any accounts added to it;
+  **Remove this account** removes just one). This leaves your website
   sign-in active. To sign out of the actual service, use its website.
 
 ## Privacy and permissions
@@ -61,7 +68,8 @@ headings and reset times. A free or unsupported plan may not expose subscription
   Chrome may show its normal website sign-in redirects when opening those sites.
 - No passwords, cookie values, CLI credentials, conversation contents or account tokens are stored by the extension.
   ChatGPT's website session token is used transiently inside its tab to request usage and never leaves that tab's code.
-- Only normalized percentages, reset dates, plan labels, credit notes, timestamps, error states, refresh status and your selected look are kept in
+- Only normalized percentages, reset dates, plan labels, credit notes, timestamps, error states, refresh status, your selected look and,
+  to tell accounts apart, account names (organization, workspace or email) and organization or workspace ids are kept in
   `chrome.storage.local`. Nothing is synced through Chrome Sync or sent to an AIUsage server.
 - `storage` keeps readings on this device. `alarms` schedules refreshes. `scripting` reads the usage APIs or rendered
   usage page within those four sites. Host access is limited to those four domains. There is no cookies permission,
@@ -80,8 +88,8 @@ npm run package        # build/AIUsage-Chrome-<version>.zip and an unpacked dire
 npm run preview        # sample UI at http://127.0.0.1:8765/tests/preview.html
 ```
 
-The preview uses clearly labeled sample data, never live accounts. Add `?state=empty`, `?state=error`, or
-`?state=details` for other states, `&look=rings` (or another look's ID) for a style, and `&view=dashboard` for the expanded layout. Preview and test files are excluded
+The preview uses clearly labeled sample data, never live accounts. Add `?state=empty`, `?state=error`,
+`?state=details` or `?state=accounts` for other states, `&look=rings` (or another look's ID) for a style, and `&view=dashboard` for the expanded layout. Preview and test files are excluded
 from release packages. To recreate the toolbar icons from the app's existing bar mark, run `python3 scripts/make-icons.py`.
 
 Bump `version` in `manifest.json`, `package.json` and `package-lock.json` for extension releases. Chrome and Android

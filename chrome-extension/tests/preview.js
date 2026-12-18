@@ -18,6 +18,16 @@ const data = { claude: { enabled: true, snapshot: snapshot("claude", "Pro", 38, 
     { label: "5-hour", percent: 6, resetsAtMs: now + 4.8 * hour, windowMs: 5 * hour, group: "Claude" },
     { label: "Weekly", percent: 3, resetsAtMs: now + 6.9 * day, windowMs: 7 * day, group: "Claude" },
   ] } } };
+if (mode === "accounts") {
+  // Sample names only: a second Claude organization and a second Google account.
+  data.claude.who = "Sample personal";
+  data.claude.available = [{ org: "sample-org-3", name: "Sample club" }];
+  data["claude~1"] = { enabled: true, snapshot: snapshot("claude", "Team", 72, 55), lastAttemptMs: now, provider: "claude",
+    account: { id: "claude~1", provider: "claude", org: "sample-org-2", name: "Sample team" } };
+  data.gemini.who = "sample.one@example.com";
+  data["gemini~1"] = { enabled: true, snapshot: snapshot("gemini", "Pro", 40, 12), lastAttemptMs: now, provider: "gemini",
+    who: "sample.two@example.com", account: { id: "gemini~1", provider: "gemini", authuser: 1, name: "" } };
+}
 if (mode === "empty") for (const key of Object.keys(data)) data[key] = { enabled: false };
 if (mode === "error") {
   data.claude.error = "Could not reach the service. Check your connection and try again.";

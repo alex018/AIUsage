@@ -57,17 +57,51 @@ test("a missing website session becomes signed out without calling usage", async
   assert.equal(calls, 1);
 });
 
-test("Claude chooses a chat-capable organization and omits account details", async () => {
+test("Claude chooses a chat-capable organization and returns only its short name besides usage", async () => {
   const calls = [];
   const result = await inPage("https://claude.ai/", async path => {
     calls.push(path);
     return Response.json(path === "/api/organizations"
-      ? [{ uuid: "other", capabilities: ["api"] }, { uuid: "test-org", name: "Private account", capabilities: ["chat", "claude_pro"], rate_limit_tier: "pro" }]
+      ? [{ uuid: "other", capabilities: ["api"] }, { uuid: "test-org", name: "someone@example.com's Organization", capabilities: ["chat", "claude_pro"], rate_limit_tier: "pro", billing: "private" }]
       : { five_hour: { utilization: 38 } });
   }, () => readUsageInPage("claude"));
   assert.equal(calls[1], "/api/organizations/test-org/usage?cedar_ember=1");
   assert.deepEqual(result.body.org, { capabilities: ["chat", "claude_pro"], tier: "pro" });
-  assert.ok(!JSON.stringify(result).includes("Private account"));
+  assert.equal(result.who, "someone@example.com");
+  // API-only organizations cannot be added; nothing else about the organization is returned.
+  assert.deepEqual(result.accounts, []);
+  assert.ok(!JSON.stringify(result).includes("private"));
+});
+
+test("Claude lists the other chat organizations, and an added account reads its own organization", async () => {
+  const orgs = [{ uuid: "personal", name: "someone@example.com's Organization", capabilities: ["chat"] },
+    { uuid: "team-org", name: "Team Space", capabilities: ["chat", "claude_team"] }];
+  const calls = [];
+  const fetch = async path => { calls.push(path); return Response.json(path === "/api/organizations" ? orgs : { five_hour: { utilization: 5 } }); };
+  const first = await inPage("https://claude.ai/", fetch, () => readUsageInPage("claude"));
+  assert.deepEqual(first.accounts, [{ org: "team-org", name: "Team Space" }]);
+  const added = await inPage("https://claude.ai/", fetch, () => readUsageInPage("claude", null, { org: "team-org" }));
+  assert.equal(calls.at(-1), "/api/organizations/team-org/usage?cedar_ember=1");
+  assert.equal(added.who, "Team Space");
+  assert.equal(added.accounts, undefined);
+  const gone = await inPage("https://claude.ai/", fetch, () => readUsageInPage("claude", null, { org: "left-org" }));
+  assert.equal(gone.status, 410);
+});
+
+test("Codex reads an added workspace with its own account header and names it", async () => {
+  const calls = [];
+  const result = await inPage("https://chatgpt.com/", async (path, options) => {
+    calls.push({ path, options });
+    if (path === "/api/auth/session") return Response.json({ accessToken: "token", account: { id: "personal-id" }, user: { email: "someone@example.com" } });
+    if (path.startsWith("/backend-api/accounts/check")) return Response.json({ accounts: {
+      a: { account: { account_id: "personal-id", structure: "personal", name: null } },
+      b: { account: { account_id: "team-id", structure: "workspace", name: "Team Space" } } } });
+    return Response.json({ rate_limit: { primary_window: { used_percent: 7 } } });
+  }, () => readUsageInPage("codex", null, { accountId: "team-id" }));
+  assert.equal(result.status, 200);
+  assert.equal(calls.at(-1).options.headers["ChatGPT-Account-Id"], "team-id");
+  assert.equal(result.who, "Team Space");
+  assert.ok(!JSON.stringify(result).includes("token"));
 });
 
 test("injected reader refuses to fetch on a different origin", async () => {

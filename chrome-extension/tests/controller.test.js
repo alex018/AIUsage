@@ -210,3 +210,55 @@ test("Antigravity keeps its saved reading after a load failure and focuses only 
   assert.deepEqual(calls.filter(([id]) => id === "codex").map(([, options]) => options),
     [undefined, undefined]);
 });
+
+test("added accounts: a Claude organization from the sign-in's list gets its own card, reading and removal", async () => {
+  const { api, stored } = mock({ "provider:claude": { enabled: true, generation: "g" } });
+  const seen = [];
+  const reading = { status: 200, body: { org: { tier: "pro" }, usage: { five_hour: { utilization: 10 } } } };
+  const controller = createController(api, async (provider, options, account) => {
+    seen.push(account);
+    return account ? { ...reading, who: "Team Space" } : { ...reading, who: "someone@example.com", accounts: [{ org: "team-org", name: "Team Space" }] };
+  }, () => now);
+  await controller.refresh();
+  assert.deepEqual(stored["provider:claude"].available, [{ org: "team-org", name: "Team Space" }]);
+  await controller.handle({ type: "add-account", id: "claude", ref: "team-org" });
+  await Promise.all(controller.pending.values());
+  assert.deepEqual(stored.accounts, [{ id: "claude~1", provider: "claude", org: "team-org", name: "Team Space" }]);
+  assert.deepEqual(seen.at(-1), { org: "team-org" });
+  const all = await controller.state();
+  assert.deepEqual(Object.keys(all).slice(0, 2), ["claude", "claude~1"]);
+  assert.equal(all["claude~1"].snapshot.meters[0].percent, 10);
+  await assert.rejects(controller.handle({ type: "add-account", id: "claude", ref: "team-org" }), /already shown/);
+  await assert.rejects(controller.handle({ type: "add-account", id: "claude", ref: "made-up" }), /not on this sign-in/);
+  await controller.handle({ type: "disconnect", id: "claude~1" });
+  assert.deepEqual(stored.accounts, []);
+  assert.equal("provider:claude~1" in stored, false);
+  assert.equal(stored["provider:claude"].enabled, true);
+});
+
+test("added accounts: Google uses the next /u/N/ and flags the same account shown twice", async () => {
+  const { api, stored } = mock({ "provider:gemini": { enabled: true, generation: "g", who: "first@example.com" } });
+  const page = { status: 200, body: { cur: "Current usage 10%", wk: "Weekly limit 20%", page: "" } };
+  let who = "first@example.com";
+  const controller = createController(api, async () => ({ ...page, who }), () => now);
+  await controller.handle({ type: "add-account", id: "gemini" });
+  await Promise.all(controller.pending.values());
+  assert.equal(stored.accounts[0].authuser, 1);
+  assert.match(stored["provider:gemini~1"].error, /no Google account #2/);
+  assert.equal(stored["provider:gemini~1"].snapshot, null);
+  who = "second@example.com";
+  await controller.refresh(["gemini~1"]);
+  assert.equal(stored["provider:gemini~1"].error, null);
+  await controller.handle({ type: "add-account", id: "gemini" });
+  assert.equal(stored.accounts[1].authuser, 2);
+  // Disconnecting the service removes the accounts added under it.
+  await controller.handle({ type: "disconnect", id: "gemini" });
+  assert.deepEqual(stored.accounts, []);
+});
+
+test("an added account needs its service connected, and unknown account ids are refused", async () => {
+  const { api } = mock({});
+  const controller = createController(api, async () => validResponse, () => now);
+  await assert.rejects(controller.handle({ type: "add-account", id: "gemini" }), /Connect Gemini first/);
+  await assert.rejects(controller.handle({ type: "refresh", id: "claude~9" }), /Unknown service/);
+});

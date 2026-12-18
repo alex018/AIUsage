@@ -60,6 +60,12 @@ Load this folder using **Load unpacked** on `chrome://extensions`. Chrome 120+; 
   Antigravity can stall during background loading. Manual refreshes open Settings > Models in a focused temporary
   popup. Automatic refreshes open it unfocused. Close the temporary tab after the attempt if it still shows the usage page.
   `page-fetch.js` opens Settings > Models by accessible name and reads the rendered quota panel.
+- Several accounts: a Chrome profile has one Claude and one ChatGPT sign-in, so added accounts are what that sign-in
+  can see. Claude organizations (`{ org }`) and ChatGPT workspaces (`{ accountId }`, `ChatGPT-Account-Id` header) come
+  from the first account's `accounts` list; Google accounts are `{ authuser }`, read on `/u/N/` (`accountUrl`). The list
+  is local `accounts`; each has its own `provider:<id>~<n>` state. Google sends an unknown `/u/N/` to another account,
+  so the controller flags a card whose `who` (email) matches another card. Never swap or copy cookies to fake logins.
+  When cards do not fit even at 60% zoom, the popup list scrolls.
 - `src/parsers.js` and `src/pace.js` port the Android parsers and pace rules. Keep both platforms aligned on API changes.
 - `src/controller.js` owns local storage, refresh concurrency, 15-minute alarms and the badge; `src/background.js` wires events.
 - `src/ui.js`, `popup.css` and `popup.html` render the popup and expanded dashboard. Treat all provider text as untrusted.

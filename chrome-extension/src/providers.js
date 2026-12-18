@@ -17,13 +17,27 @@ export const storageKey = id => `provider:${id}`;
 export const REFRESH_MINUTES = 15;
 export const STALE_MS = 20 * 60_000;
 
-export function isReusableTabUrl(rawUrl, provider) {
+// Accounts: the first account of a service has the service's id ("claude"); added ones are "claude~1".
+// Claude organizations and ChatGPT workspaces are picked by id inside one website sign-in; Google services
+// read Chrome's other signed-in Google accounts by their number in the URL (/u/1/, /u/2/, ...).
+export const baseId = accountId => String(accountId ?? "").split("~")[0];
+export const isGoogle = provider => provider?.id === "gemini" || provider?.id === "antigravity";
+export function accountUrl(provider, account, kind = "startUrl") {
+  if (!account?.authuser) return provider[kind];
+  const url = new URL(provider[kind]);
+  url.pathname = `/u/${account.authuser}${url.pathname}`;
+  return url.href;
+}
+
+export function isReusableTabUrl(rawUrl, provider, account) {
   try {
     const url = new URL(rawUrl);
     if (url.origin !== provider.origin) return false;
-    if (provider.id === "gemini") return /^(?:\/u\/\d+)?\/usage\/?$/.test(url.pathname);
+    const user = account?.authuser;
+    if (provider.id === "gemini") return user ? new RegExp(`^/u/${user}/usage/?$`).test(url.pathname) : /^(?:\/u\/\d+)?\/usage\/?$/.test(url.pathname);
     // Antigravity: only a tab already showing Settings > Models; a working session tab is left alone.
-    if (provider.id === "antigravity") return url.searchParams.get("settingsScreen") === "Models";
+    if (provider.id === "antigravity") return url.searchParams.get("settingsScreen") === "Models" &&
+      (!user || new RegExp(`^/u/${user}/`).test(url.pathname));
     return !/^\/(?:artifacts?|share|public|login|auth)(?:\/|$)/.test(url.pathname);
   } catch {
     return false;

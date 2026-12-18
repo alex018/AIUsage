@@ -1,15 +1,20 @@
-import { PROVIDERS, providerById, storageKey, REFRESH_MINUTES, STALE_MS } from "./providers.js";
+import { PROVIDERS, providerById, storageKey, REFRESH_MINUTES, STALE_MS, baseId, isGoogle, accountUrl } from "./providers.js";
 import { parseUsage } from "./parsers.js";
 import { worstMeter, STATUS } from "./pace.js";
 import { normalizeLook, validLook } from "./looks.js";
 
 const ALARM = "aiusage-refresh";
+// Added accounts: [{ id: "claude~1", provider: "claude", org | accountId | authuser, name }]. Each has its own
+// `provider:<id>` state like a first account. Labels (names, emails) stay in local storage only.
+const ACCOUNTS = "accounts";
+const text = (value, max = 80) => typeof value === "string" ? value.trim().slice(0, max) : "";
 function responseError(status) {
   if (status === 401) return "Sign in to this service in Chrome, then refresh.";
   if (status === 403) return "Open the usage page in Chrome to check your sign-in or complete the site's browser check, then refresh.";
   if (status === 429) return "The service is rate limiting requests. Try again in a few minutes.";
   if (status === 408 || status === 0) return "Could not reach the service. Check your connection and try again.";
   if (status === 404) return "Usage was not found. Open the usage page to check your account and plan.";
+  if (status === 410) return "This account is no longer available in your Chrome sign-in. Remove it, or sign in to it again.";
   return `Could not read usage (HTTP ${status}). The service may have changed.`;
 }
 
@@ -27,9 +32,24 @@ export function createController(api, fetchUsage, now = Date.now) {
     writes.set(id, task);
     return task;
   }
+  async function accounts() {
+    const list = (await api.storage.local.get(ACCOUNTS))[ACCOUNTS];
+    return Array.isArray(list) ? list.filter(item => providerById(item?.provider) && baseId(item.id) === item.provider) : [];
+  }
+  /** Every account id in display order: each service's first account, then its added ones. */
+  async function accountIds() {
+    const extra = await accounts();
+    return PROVIDERS.flatMap(provider => [provider.id, ...extra.filter(item => item.provider === provider.id).map(item => item.id)]);
+  }
   async function state() {
-    const stored = await api.storage.local.get(PROVIDERS.map(provider => storageKey(provider.id)));
-    return Object.fromEntries(PROVIDERS.map(provider => [provider.id, stored[storageKey(provider.id)] || { enabled: false }]));
+    const extra = await accounts();
+    const ids = PROVIDERS.flatMap(provider => [provider.id, ...extra.filter(item => item.provider === provider.id).map(item => item.id)]);
+    const stored = await api.storage.local.get(ids.map(storageKey));
+    return Object.fromEntries(ids.map(id => {
+      const value = stored[storageKey(id)] || { enabled: false };
+      const account = extra.find(item => item.id === id);
+      return [id, account ? { ...value, provider: account.provider, account: { ...account } } : value];
+    }));
   }
   async function badge() {
     const all = await state();
@@ -49,24 +69,41 @@ export function createController(api, fetchUsage, now = Date.now) {
     ]);
   }
   function refreshOne(id, options) {
-    const provider = providerById(id);
+    const provider = providerById(baseId(id));
     if (!provider) return Promise.reject(new Error("Unknown service"));
     if (pending.has(id)) return pending.get(id);
     const task = (async () => {
+      const account = id === provider.id ? undefined : (await accounts()).find(item => item.id === id);
+      if (id !== provider.id && !account) return;
       const current = await mutate(id, value => value.enabled ? { ...value, refreshing: true, lastAttemptMs: now() } : null);
       if (!current.enabled) return;
       const generation = current.generation;
       let update;
       try {
-        const result = await fetchUsage(provider, options);
+        const { id: _id, provider: _provider, name: _name, ...selector } = account || {};
+        const result = await fetchUsage(provider, options, account ? selector : undefined);
         const debug = { status: result.status, at: new Date(now()).toISOString() };
         if (result.status !== 200) {
           update = { error: id === "antigravity" && result.status === 404 ? "Antigravity didn’t finish loading." : responseError(result.status), needsSignIn: result.status === 401, debug };
           // Do not show an old account's readings after detecting sign-out.
           if (result.status === 401) update.snapshot = null;
         } else {
-          const snapshot = parseUsage(id, result.body, now());
-          update = { snapshot, error: null, needsSignIn: false, debug };
+          const snapshot = parseUsage(provider.id, result.body, now());
+          update = { snapshot, error: null, needsSignIn: false, debug, who: text(result.who) || null };
+          // A first account lists the other organizations or workspaces of its sign-in, to offer adding them.
+          if (!account && Array.isArray(result.accounts)) {
+            update.available = result.accounts.slice(0, 20).map(item => ({
+              ...(text(item?.org, 200) ? { org: text(item.org, 200) } : {}),
+              ...(text(item?.accountId, 200) ? { accountId: text(item.accountId, 200) } : {}),
+              name: text(item?.name) || "Unnamed",
+            })).filter(item => item.org || item.accountId);
+          }
+          // Google sends an unknown /u/N/ to an account that is already shown: say so instead of showing it twice.
+          if (account?.authuser && update.who) {
+            const all = await state();
+            const twin = Object.entries(all).find(([other, value]) => other !== id && baseId(other) === provider.id && value.enabled && value.who === update.who);
+            if (twin) update = { snapshot: null, error: `Chrome has no Google account #${account.authuser + 1} for ${provider.name}: this shows the same account as another card. Sign in to another Google account in Chrome, or remove this card.`, needsSignIn: false, debug, who: update.who };
+          }
         }
       } catch (error) {
         update = { error: error instanceof SyntaxError
@@ -81,10 +118,47 @@ export function createController(api, fetchUsage, now = Date.now) {
   }
   async function refresh(ids, { automatic = false, focused = false } = {}) {
     const all = await state();
-    const selected = (ids || PROVIDERS.map(provider => provider.id)).filter(id =>
+    const selected = (ids || Object.keys(all)).filter(id =>
       all[id]?.enabled && (!automatic || !all[id].needsSignIn));
     await Promise.all(selected.map(id =>
-      refreshOne(id, focused && id === "antigravity" ? { focused: true } : undefined)));
+      refreshOne(id, focused && baseId(id) === "antigravity" ? { focused: true } : undefined)));
+  }
+  /**
+   * Adds an account of a connected service. Claude/Codex: [ref] is an organization or workspace id the first
+   * account listed. Google services: the next of Chrome's signed-in Google accounts (/u/1/, /u/2/...).
+   */
+  async function addAccount(id, ref) {
+    const provider = providerById(id);
+    if (!provider) throw new Error("Unknown service");
+    const all = await state();
+    if (!all[id]?.enabled) throw new Error(`Connect ${provider.name} first.`);
+    const extra = await accounts();
+    const mine = extra.filter(item => item.provider === id);
+    let account;
+    if (isGoogle(provider)) {
+      const authuser = Math.max(0, ...mine.map(item => item.authuser || 0)) + 1;
+      if (authuser > 9) throw new Error("That is as many Google accounts as AIUsage can show.");
+      account = { authuser, name: "" };
+    } else {
+      const choice = (all[id].available || []).find(item => item.org === ref || item.accountId === ref);
+      if (!choice || !ref) throw new Error("That account is not on this sign-in any more. Refresh, then try again.");
+      if (mine.some(item => item.org === ref || item.accountId === ref)) throw new Error("That account is already shown.");
+      account = { ...(choice.org ? { org: choice.org } : { accountId: choice.accountId }), name: choice.name };
+    }
+    const slot = Math.max(0, ...mine.map(item => Number(item.id.split("~")[1]) || 0)) + 1;
+    const accountId = `${id}~${slot}`;
+    await api.storage.local.set({ [ACCOUNTS]: [...extra, { id: accountId, provider: id, ...account }] });
+    await mutate(accountId, () => ({ enabled: true, generation: crypto.randomUUID(), refreshing: false, lastAttemptMs: 0 }));
+    await badge();
+    return accountId;
+  }
+  async function removeAccount(accountId) {
+    const extra = await accounts();
+    if (!extra.some(item => item.id === accountId)) throw new Error("Unknown account");
+    await api.storage.local.set({ [ACCOUNTS]: extra.filter(item => item.id !== accountId) });
+    await mutate(accountId, () => ({ enabled: false, generation: crypto.randomUUID() }));
+    await api.storage.local.remove(storageKey(accountId));
+    await badge();
   }
   async function connect(id) {
     const provider = providerById(id);
@@ -94,7 +168,10 @@ export function createController(api, fetchUsage, now = Date.now) {
     await badge();
   }
   async function disconnect(id) {
+    if (id !== baseId(id)) return removeAccount(id);
     if (!providerById(id)) throw new Error("Unknown service");
+    // Added accounts ride on the same website sign-in: they go too.
+    for (const item of (await accounts()).filter(item => item.provider === id)) await removeAccount(item.id);
     await mutate(id, () => ({ enabled: false, generation: crypto.randomUUID() }));
     await badge();
   }
@@ -124,19 +201,33 @@ export function createController(api, fetchUsage, now = Date.now) {
         if (!validLook(message.id)) throw new Error("Unknown appearance");
         await api.storage.local.set({ appearance: { look: message.id } });
         break;
-      case "refresh": await refresh(message.id ? [message.id] : undefined, { focused: true }); break;
-      case "open-and-retry": await refreshOne("antigravity", { focused: true }); break;
+      case "refresh": {
+        if (message.id && !(await accountIds()).includes(message.id)) throw new Error("Unknown service");
+        await refresh(message.id ? [message.id] : undefined, { focused: true });
+        break;
+      }
+      case "open-and-retry": {
+        const id = message.id && baseId(message.id) === "antigravity" && (await accountIds()).includes(message.id) ? message.id : "antigravity";
+        await refreshOne(id, { focused: true });
+        break;
+      }
+      case "add-account": {
+        const added = await addAccount(message.id, message.ref);
+        refreshOne(added).catch(() => {}); // the popup shows "Refreshing" meanwhile
+        break;
+      }
       case "connect": await connect(message.id); break;
       case "disconnect": await disconnect(message.id); break;
       case "open": {
-        const provider = providerById(message.id);
+        const provider = providerById(baseId(message.id));
         if (!provider) throw new Error("Unknown service");
-        await api.tabs.create({ url: provider.usageUrl, active: true });
+        const account = (await accounts()).find(item => item.id === message.id);
+        await api.tabs.create({ url: accountUrl(provider, account, "usageUrl"), active: true });
         break;
       }
       default: throw new Error("Unknown request");
     }
     return { ok: true };
   }
-  return { state, badge, refresh, refreshOne, setup, handle, pending, alarmName: ALARM };
+  return { state, badge, refresh, refreshOne, setup, handle, pending, addAccount, removeAccount, alarmName: ALARM };
 }

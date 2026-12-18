@@ -1,4 +1,4 @@
-import { PROVIDERS, providerRows, STALE_MS } from "./providers.js";
+import { PROVIDERS, providerById, providerRows, STALE_MS, baseId, isGoogle } from "./providers.js";
 import { assess, ago, STATUS, worstMeter } from "./pace.js";
 import { normalizeLook, renderLimits, lookPicker, escapeHtml as escape } from "./looks.js";
 
@@ -28,7 +28,10 @@ function renderMeter(raw, saved, now) {
   </div>`;
 }
 
-function renderProvider(provider, state, now, look, dashboard) {
+// [account]: { id, label, extra, addable } — which account this card is, its name when the service has several,
+// whether it was added (Remove instead of Disconnect), and what can still be added from its ••• menu.
+function renderProvider(provider, state, now, look, dashboard, account = {}) {
+  const id = account.id || provider.id;
   const snapshot = state.snapshot;
   const refreshing = state.refreshing && now - state.lastAttemptMs < 90_000;
   const saved = Boolean(snapshot && (state.error || now - snapshot.fetchedAtMs >= STALE_MS));
@@ -40,9 +43,9 @@ function renderProvider(provider, state, now, look, dashboard) {
   const statusLabel = refreshing ? "Refreshing" : antigravityNeedsRefresh ? "Needs refresh" : saved ? "Saved reading" : state.error
     ? (state.needsSignIn ? "Sign in needed" : "Refresh failed") : expired ? "Refresh needed" : state.enabled
     ? (snapshot ? STATUS[status]?.label || "Connected" : "Not synced") : "Not connected";
-  const menu = state.enabled ? `<details class="service-menu"><summary aria-label="Manage ${provider.name}" title="Manage ${provider.name}">•••</summary><div class="menu-items">
-    ${button("open", provider.id, "Open usage page")}${button("refresh", provider.id, "Refresh usage", "text-button", refreshing)}${state.debug ? button("copy-debug", provider.id, "Copy debug info") : ""}${!dashboard ? button("expand", provider.id, "View full dashboard") : ""}${button("disconnect", provider.id, "Disconnect", "text-button danger")}
-    <p>Disconnect clears saved usage.<br>Your website sign-in stays active.</p></div></details>` : "";
+  const menu = state.enabled ? `<details class="service-menu"><summary aria-label="Manage ${provider.name}${account.label ? ` · ${escape(account.label)}` : ""}" title="Manage ${provider.name}">•••</summary><div class="menu-items">
+    ${button("open", id, "Open usage page")}${button("refresh", id, "Refresh usage", "text-button", refreshing)}${state.debug ? button("copy-debug", id, "Copy debug info") : ""}${!dashboard ? button("expand", id, "View full dashboard") : ""}${(account.addable || []).map(item => `<button class="text-button" data-action="add-account" data-id="${id}"${item.ref ? ` data-ref="${escape(item.ref)}"` : ""}>${escape(item.label)}</button>`).join("")}${button("disconnect", id, account.extra ? "Remove this account" : "Disconnect", "text-button danger")}
+    <p>${account.extra ? "Remove stops showing this account." : "Disconnect clears saved usage."}<br>Your website sign-in stays active.</p></div></details>` : "";
   const pick = list => {
     const primary = list.filter(meter => !meter.label.startsWith("Code review") && (meter.windowMs === 18000000 || meter.label === "Weekly"));
     return primary.length ? primary : list.slice(0, 2);
@@ -62,22 +65,51 @@ function renderProvider(provider, state, now, look, dashboard) {
   const updated = snapshot ? `<span class="updated-at" title="${escape(new Date(snapshot.fetchedAtMs).toLocaleString())}">${ago(snapshot.fetchedAtMs, now)}</span>` : "";
   const canRetryInForeground = provider.id === "antigravity" && state.debug?.status === 404 && !state.needsSignIn;
   const errorAction = canRetryInForeground
-    ? button("open-and-retry", provider.id, "Open and retry", "text-button", refreshing)
-    : button("open", provider.id, state.needsSignIn ? "Sign in ↗" : "Open page ↗");
+    ? button("open-and-retry", id, "Open and retry", "text-button", refreshing)
+    : button("open", id, state.needsSignIn ? "Sign in ↗" : "Open page ↗");
   const errorBody = state.error ? `<div class="service-error" role="status">${escape(state.error)} ${errorAction}</div>` : "";
-  const errorHelp = state.error && !dashboard ? `<details class="error-details"><summary aria-label="${provider.name} refresh error">Details</summary>${errorBody}</details>` : "";
+  const errorHelp = state.error && !dashboard ? `<details class="error-details"><summary aria-label="${provider.name}${account.label ? ` · ${escape(account.label)}` : ""} refresh error">Details</summary>${errorBody}</details>` : "";
   const empty = refreshing ? "Reading your usage from Chrome…" : state.error && !state.needsSignIn
-    ? `No usage reading yet. ${button("open", provider.id, "Open usage page ↗")}`
+    ? `No usage reading yet. ${button("open", id, "Open usage page ↗")}`
     : "Finish signing in on the service’s website, then refresh your usage here.";
-  return `<article class="service-card ${provider.id} ${!state.enabled ? "disconnected" : ""}" aria-label="${provider.detail}">
-    <div class="service-heading"><div class="provider-mark" aria-hidden="true">${provider.mark}</div><div class="provider-title"><h2>${provider.name}${snapshot?.plan ? `<span class="plan">${escape(snapshot.plan)}</span>` : ""}</h2>${dashboard ? `<p>${provider.detail}</p>` : `<div class="popup-status">${statusHtml}</div>`}</div>${!dashboard && state.enabled ? `<div class="card-meta">${updated}${errorHelp}</div>` : ""}${menu}
-      ${!state.enabled ? button("connect", provider.id, "Connect", "connect-button") : ""}</div>
+  return `<article class="service-card ${provider.id} ${!state.enabled ? "disconnected" : ""}" aria-label="${provider.detail}${account.label ? ` · ${escape(account.label)}` : ""}">
+    <div class="service-heading"><div class="provider-mark" aria-hidden="true">${provider.mark}</div><div class="provider-title"><h2>${provider.name}${account.label ? `<span class="account-label" title="${escape(account.label)}">${escape(account.label)}</span>` : ""}${snapshot?.plan ? `<span class="plan">${escape(snapshot.plan)}</span>` : ""}</h2>${dashboard ? `<p>${provider.detail}</p>` : `<div class="popup-status">${statusHtml}</div>`}</div>${!dashboard && state.enabled ? `<div class="card-meta">${updated}${errorHelp}</div>` : ""}${menu}
+      ${!state.enabled ? button("connect", id, "Connect", "connect-button") : ""}</div>
     ${state.enabled ? `${dashboard ? `<div class="connection-line">${statusHtml}${snapshot ? `Updated ${updated}` : ""}</div>${errorBody}` : ""}
       ${snapshot ? (main.length ? limits : '<p class="empty-copy">No subscription limits were reported for this plan.</p>') : `<p class="empty-copy">${empty}</p>`}
       ${snapshot && resetNotes.length ? resetNotes.map(note => `<p class="reset-note ${saved ? "saved" : ""}">↻ ${escape(note)}</p>`).join("") : ""}
       ${dashboard && (extra.length || otherNotes.length) ? `<details class="extra"><summary>More usage details</summary>${extra.map(meter => renderMeter(meter, saved, now)).join("")}${otherNotes.map(note => `<p class="note">${escape(note)}</p>`).join("")}</details>` : ""}`
     : `<p class="connect-copy">Use your Chrome sign-in to see your limits.</p>`}
   </article>`;
+}
+
+/**
+ * The cards to draw, in order: [{ id, provider, state, label, extra, addable }]. Every service's first account is
+ * always there (even before the first state arrives); added accounts follow their service.
+ */
+export function accountCards(providers = {}) {
+  const ids = [...new Set([...PROVIDERS.map(provider => provider.id), ...Object.keys(providers)])]
+    .filter(id => providerById(baseId(id)))
+    .sort((a, b) => PROVIDERS.findIndex(p => p.id === baseId(a)) - PROVIDERS.findIndex(p => p.id === baseId(b)));
+  return ids.map(id => {
+    const provider = providerById(baseId(id)), state = providers[id] || {};
+    const siblings = ids.filter(other => baseId(other) === provider.id);
+    const position = siblings.indexOf(id) + 1;
+    const extra = id !== provider.id;
+    const label = siblings.length > 1
+      ? state.account?.name || state.who || (isGoogle(provider) && extra ? `Google account ${(state.account?.authuser || 0) + 1}` : `Account ${position}`)
+      : "";
+    let addable = [];
+    if (!extra && state.enabled) {
+      if (isGoogle(provider)) addable = [{ label: "Add another Google account" }];
+      else {
+        const taken = siblings.map(other => providers[other]?.account).filter(Boolean);
+        addable = (state.available || []).filter(item => !taken.some(t => (t.org && t.org === item.org) || (t.accountId && t.accountId === item.accountId)))
+          .map(item => ({ ref: item.org || item.accountId, label: `Add ${item.name}` }));
+      }
+    }
+    return { id, provider, state, label, extra, addable };
+  });
 }
 
 export async function mountApp(bridge) {
@@ -100,15 +132,16 @@ export async function mountApp(bridge) {
     const worst = worstMeter(fresh.flatMap(state => state.snapshot.meters), now);
     const incomplete = states.some(state => state.enabled && (state.error || !state.snapshot || now - state.snapshot.fetchedAtMs >= STALE_MS || state.snapshot.meters.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now)));
     const summary = !connected ? "Your limits, at a glance." : incomplete ? "Let’s get you up to date." : !worst ? "You’re connected." : { good: "Room to keep creating.", warn: "Keep an eye on your pace.", bad: "A good moment to slow down." }[worst.status];
+    const cards = accountCards(data.providers);
     const subtitle = !connected ? "Connect your accounts to see your usage."
-      : `${connected} of ${PROVIDERS.length} connected${incomplete ? " · Refresh needed" : " · All up to date"}`;
+      : `${connected} of ${cards.length} connected${incomplete ? " · Refresh needed" : " · All up to date"}`;
     const showAll = filter === "all" || (filter !== "connected" && !connected);
-    const visible = PROVIDERS.filter(provider => showAll || data.providers[provider.id]?.enabled);
-    const hidden = PROVIDERS.length - visible.length;
+    const visible = cards.filter(card => showAll || card.state.enabled);
+    const hidden = cards.length - visible.length;
     // The filters hide when the popup is full, so the footer also offers the switch.
     const toggle = hidden ? `<button class="hidden-toggle" data-action="filter" data-id="all" title="Show services that are not connected">Unhide</button>`
-      : showAll && connected && connected < PROVIDERS.length ? '<button class="hidden-toggle" data-action="filter" data-id="connected" title="Hide services that are not connected">Hide unused</button>' : "";
-    const visibleRows = visible.reduce((sum, provider) => sum + (data.providers[provider.id]?.enabled ? providerRows(provider) : 1), 0);
+      : showAll && connected && connected < cards.length ? '<button class="hidden-toggle" data-action="filter" data-id="connected" title="Hide services that are not connected">Hide unused</button>' : "";
+    const visibleRows = visible.reduce((sum, card) => sum + (card.state.enabled ? providerRows(card.provider) : 1), 0);
     const many = visibleRows > 3;
     const refreshing = busy || states.some(state => state.refreshing && now - state.lastAttemptMs < 90_000);
     root.innerHTML = `<header class="app-header"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AIUsage</span></div>
@@ -116,9 +149,9 @@ export async function mountApp(bridge) {
       <main><section class="overview"><div class="eyebrow">YOUR AI, IN BALANCE</div><h1>${summary}</h1><p>${subtitle}</p></section>
       <div class="list-toolbar"><div class="filters" aria-label="Service filter"><button data-action="filter" data-id="all" aria-pressed="${showAll}">All services</button><button data-action="filter" data-id="connected" aria-pressed="${!showAll}">Connected <span>${connected}</span></button></div><span class="service-count">${String(visible.length).padStart(2, "0")} SERVICES</span></div>
       ${notice ? `<p class="notice" role="alert">${escape(notice)}</p>` : ""}
-      <div class="services ${many ? "many" : ""}" aria-busy="${loading}">${visible.map(provider => renderProvider(provider, data.providers[provider.id] || {}, now, look, dashboard)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
+      <div class="services ${many ? "many" : ""}" aria-busy="${loading}">${visible.map(card => renderProvider(card.provider, card.state, now, look, dashboard, card)).join("") || '<div class="filter-empty">No services connected yet.<br>Choose All services to get started.</div>'}</div>
       <p class="pace-explainer">${look === "batteries" ? "Battery charge shows usage left · Colour shows your pace" : ["traffic", "one_number"].includes(look) ? "Colour shows your pace · Hover over a limit for details" : '<span class="pace-sample"></span> Dotted mark = even pace · Hover for details'}</p>
-      </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span>${toggle}</div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh"${data.providers.antigravity?.enabled ? ' title="Opens Antigravity briefly in the foreground"' : ""} ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
+      </main><footer><div><span class="auto-dot"></span> Auto-refresh · 15 min <span class="version">v${escape(data.version)}</span>${toggle}</div><button class="refresh-button ${refreshing ? "spinning" : ""}" data-action="refresh"${cards.some(card => card.provider.id === "antigravity" && card.state.enabled) ? ' title="Opens Antigravity briefly in the foreground"' : ""} ${!connected || refreshing || loading ? "disabled" : ""}>${icons.refresh}<span>${refreshing ? "Refreshing…" : "Refresh all"}</span></button></footer>${choosingLook ? lookPicker(look) : ""}`;
     root.classList.toggle("many", !dashboard && many);
     fitAll();
   }
@@ -130,10 +163,13 @@ export async function mountApp(bridge) {
     const cards = [...list.querySelectorAll(".service-card")];
     let zoom = 1;
     cards.forEach(card => { card.style.zoom = ""; });
+    list.classList.remove("scroll");
     while (list.scrollHeight > list.clientHeight + 1 && zoom > 0.6) {
       zoom -= 0.03;
       cards.forEach(card => { card.style.zoom = zoom.toFixed(2); });
     }
+    // Several accounts can be more than fits even when small: then the list scrolls rather than cutting a card off.
+    if (list.scrollHeight > list.clientHeight + 1) list.classList.add("scroll");
   }
   async function load() {
     const result = await bridge.send({ type: "state" });
@@ -165,7 +201,8 @@ export async function mountApp(bridge) {
       notice = "";
       if (action === "expand") { await bridge.expand(); return; }
       if (action === "refresh" || action === "open-and-retry") { busy = true; draw(); }
-      const response = await bridge.send({ type: action, ...(id ? { id } : {}) });
+      const ref = target.dataset.ref;
+      const response = await bridge.send({ type: action, ...(id ? { id } : {}), ...(ref ? { ref } : {}) });
       if (!response?.ok) throw new Error(response?.error || "The request could not be completed.");
       if (action === "set-look") choosingLook = false;
       await load();
@@ -188,16 +225,15 @@ export async function mountApp(bridge) {
   try {
     await load();
     // Cached readings render first; refresh in the worker survives closing the popup.
-    const due = PROVIDERS.filter(provider => {
-      const state = data.providers[provider.id];
+    const due = accountCards(data.providers).filter(({ state }) => {
       if (!state?.enabled) return false;
       const now = Date.now();
       const expired = state.snapshot?.meters?.some(meter => meter.resetsAtMs !== null && meter.resetsAtMs <= now);
       const healthy = Boolean(state.snapshot && !state.error && !expired);
       return !state.lastAttemptMs || now - state.lastAttemptMs > (healthy ? 5 * 60_000 : 60_000);
     });
-    for (const provider of due) {
-      bridge.send({ type: "refresh", id: provider.id }).then(result => {
+    for (const card of due) {
+      bridge.send({ type: "refresh", id: card.id }).then(result => {
         if (!result?.ok) throw new Error(result?.error || "Could not refresh usage.");
         scheduleLoad();
       }).catch(error => { notice = error.message; draw(); });
