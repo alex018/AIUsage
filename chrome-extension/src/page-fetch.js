@@ -1,7 +1,11 @@
 // Serialized by chrome.scripting: keep this function self-contained. Requests execute
 // in an isolated content-script world on the real site, with its first-party cookies.
 // The ChatGPT website token stays here; it is never returned or saved by AIUsage.
-export async function readUsageInPage(id, pageDeadline) {
+// [account]: an added account. Claude `{ org }` (organization id), Codex `{ accountId }` (workspace id),
+// Google `{ authuser }` (Chrome's Nth signed-in Google account, read from /u/N/). Results may carry `who`
+// (email or name, to label the card) and, for a first account, `accounts`: the other organizations or workspaces
+// of the same sign-in that can be added.
+export async function readUsageInPage(id, pageDeadline, account) {
   const expected = { claude: "https://claude.ai", codex: "https://chatgpt.com", gemini: "https://gemini.google.com", antigravity: "https://antigravity.google.com" }[id];
   if (location.origin !== expected) return { status: 401 };
   const controller = new AbortController();
@@ -17,11 +21,18 @@ export async function readUsageInPage(id, pageDeadline) {
       const organizations = await json(await request("/api/organizations"));
       if (organizations.status !== 200) return organizations;
       if (!Array.isArray(organizations.body)) return { status: 422 };
-      const org = organizations.body.find(org => org.capabilities?.includes("chat")) || organizations.body[0];
+      const chat = organizations.body.filter(org => org?.uuid && org.capabilities?.includes("chat"));
+      const org = account?.org ? organizations.body.find(org => org?.uuid === account.org)
+        : chat[0] || organizations.body[0];
+      if (account?.org && !org) return { status: 410 };
       if (!org?.uuid) return { status: 422 };
       const usage = await json(await request(`/api/organizations/${encodeURIComponent(org.uuid)}/usage?cedar_ember=1`)); // cedar_ember=1 adds free limit resets
+      // Personal organizations are named "<email>'s Organization".
+      const name = String(org.name || "").replace(/'s organi[sz]ation$/i, "").slice(0, 80);
       return usage.status === 200
-        ? { status: 200, body: { org: { capabilities: org.capabilities, tier: org.rate_limit_tier }, usage: usage.body } }
+        ? { status: 200, body: { org: { capabilities: org.capabilities, tier: org.rate_limit_tier }, usage: usage.body }, who: name,
+          ...(account ? {} : { accounts: chat.filter(other => other !== org).slice(0, 20)
+            .map(other => ({ org: other.uuid, name: String(other.name || "").replace(/'s organi[sz]ation$/i, "").slice(0, 80) })) }) }
         : { status: usage.status };
     }
     if (id === "codex") {
@@ -29,16 +40,36 @@ export async function readUsageInPage(id, pageDeadline) {
       if (session.status !== 200) return { status: session.status };
       if (!session.body.accessToken) return { status: 401 };
       const headers = { Authorization: `Bearer ${session.body.accessToken}` };
-      if (session.body.account?.id) headers["ChatGPT-Account-Id"] = session.body.account.id;
+      const current = account?.accountId || session.body.account?.id;
+      if (current) headers["ChatGPT-Account-Id"] = current;
+      // The workspaces of this sign-in (personal, team...): names for labels, and others that can be added.
+      let workspaces = [];
+      try {
+        const list = await json(await request("/backend-api/accounts/check/v4-2023-04-27", { headers }));
+        workspaces = Object.values(list.body?.accounts || {}).map(entry => entry?.account).filter(item => item?.account_id)
+          .map(item => ({ accountId: String(item.account_id), name: String(item.name || (item.structure === "personal" ? "Personal" : "Workspace")).slice(0, 80) }));
+      } catch { /* Labels are optional. */ }
+      if (account?.accountId && workspaces.length && !workspaces.some(item => item.accountId === account.accountId)) return { status: 410 };
+      const mine = workspaces.find(item => item.accountId === current);
+      const email = typeof session.body.user?.email === "string" ? session.body.user.email.slice(0, 80) : "";
+      const extra = { who: mine && mine.name !== "Personal" ? mine.name : email,
+        ...(account ? {} : { accounts: workspaces.filter(item => item.accountId !== current).slice(0, 20) }) };
       let last;
       for (const path of ["/backend-api/wham/usage", "/backend-api/codex/usage"]) {
         last = await json(await request(path, { headers }));
-        if (last.status === 200) return last;
+        if (last.status === 200) return { ...last, ...extra };
         // Only a missing endpoint warrants trying the older route.
         if (last.status !== 404) break;
       }
       return { status: last.status };
     }
+    // Google: the signed-in email from the account button's label; and an added account must stay on its /u/N/.
+    const googleEmail = () => {
+      const element = document.querySelector?.('a[aria-label*="@"], button[aria-label*="@"], [data-email]');
+      const text = element ? element.getAttribute?.("data-email") || element.getAttribute?.("aria-label") || "" : "";
+      return (text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [""])[0].slice(0, 80);
+    };
+    const wrongGoogleAccount = () => Boolean(account?.authuser) && !location.pathname.startsWith(`/u/${account.authuser}/`);
     let lastWake = 0;
     const waitNext = ms => new Promise(resolve => {
       let settled = false, observer;
@@ -63,6 +94,7 @@ export async function readUsageInPage(id, pageDeadline) {
       let previous = "", stable = 0;
       while (Date.now() < deadline) {
         if (/sign in|anmelden/i.test(document.title || "")) return { status: 401 };
+        if (wrongGoogleAccount()) return { status: 410 };
         const fullPage = document.body?.innerText || "";
         if (!/^(?:\/u\/\d+)?\/usage\/?$/.test(location.pathname)) {
           if (/\bsign in\b/i.test(fullPage) && !/usage limits/i.test(fullPage)) return { status: 401 };
@@ -85,12 +117,12 @@ export async function readUsageInPage(id, pageDeadline) {
           && /\d+(?:\.\d+)?\s*%/.test(page.slice(curAt, wkAt > curAt ? wkAt : undefined))
           && /\d+(?:\.\d+)?\s*%/.test(page.slice(wkAt, curAt > wkAt ? curAt : undefined));
         if (bothBlocks || bothSections) {
-          return { status: 200, body: { cur, wk, page } };
+          return { status: 200, body: { cur, wk, page }, who: googleEmail() };
         }
         const percentages = page.match(/\d+(?:\.\d+)?\s*%/g) || [];
         const raw = JSON.stringify({ cur, wk, page });
         stable = percentages.length && raw === previous ? stable + 1 : 0;
-        if (stable >= 3) return { status: 200, body: { cur, wk, page } };
+        if (stable >= 3) return { status: 200, body: { cur, wk, page }, who: googleEmail() };
         previous = raw;
         await waitNext(500);
       }
@@ -135,11 +167,12 @@ export async function readUsageInPage(id, pageDeadline) {
       };
       while (Date.now() < deadline) {
         if (/sign in|anmelden/i.test(document.title || "")) return { status: 401 };
+        if (wrongGoogleAccount()) return { status: 410 };
         const fullPage = document.body?.innerText || "";
         const dialog = [...(document.querySelectorAll?.('[role="dialog"], [aria-modal="true"]') || [])]
           .map(element => element.innerText || "").find(text => /limit remaining|models\s*&\s*usage|gemini models/i.test(text));
         const sliced = sliceUsage(dialog || fullPage);
-        if (inspectLimits(sliced) === 4) return { status: 200, body: { page: sliced } };
+        if (inspectLimits(sliced) === 4) return { status: 200, body: { page: sliced }, who: googleEmail() };
         if (!completeAt && (!document.readyState || document.readyState === "complete")) completeAt = Date.now();
         const elapsed = Date.now() - started;
         const completeElapsed = completeAt ? Date.now() - completeAt : 0;

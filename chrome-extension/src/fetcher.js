@@ -1,5 +1,5 @@
 import { readUsageInPage } from "./page-fetch.js";
-import { isReusableTabUrl } from "./providers.js";
+import { isReusableTabUrl, accountUrl } from "./providers.js";
 
 export function createFetcher(api) {
   const ownedTabs = new Set();
@@ -47,23 +47,24 @@ export function createFetcher(api) {
     throw new Error(`${provider.name}'s usage page did not become ready. Open its usage page in Chrome, let it load, then refresh.`);
   }
 
-  async function readTab(provider, tab, documentId, deadline) {
+  async function readTab(provider, tab, documentId, deadline, account) {
     if (!onSite(tab, provider)) return { status: 401 };
+    const args = account ? [provider.id, deadline ?? null, account] : deadline ? [provider.id, deadline] : [provider.id];
     const [reading] = await api.scripting.executeScript({
       target: documentId ? { tabId: tab.id, documentIds: [documentId] } : { tabId: tab.id },
-      world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args: deadline ? [provider.id, deadline] : [provider.id],
+      world: "ISOLATED", injectImmediately: true, func: readUsageInPage, args,
     });
     return reading?.result || { status: 0 };
   }
 
-  async function readFreshPage(id, provider, previousDocumentId) {
+  async function readFreshPage(id, provider, previousDocumentId, account) {
     const antigravity = provider.id === "antigravity";
     const deadline = Date.now() + (antigravity ? 14_000 : 22_000);
     for (let attempt = 0; attempt < 2; attempt++) {
       const { tab, documentId } = await waitForPage(id, provider, deadline, previousDocumentId);
       if (!tab) return { status: 404 };
       try {
-        const result = await readTab(provider, tab, documentId, antigravity ? deadline : undefined);
+        const result = await readTab(provider, tab, documentId, antigravity ? deadline : undefined, account);
         if (result.status !== 0 || attempt === 1 || Date.now() >= deadline - 1_000) return result;
       } catch (error) {
         if (attempt === 1 || Date.now() >= deadline - 1_000) throw error;
@@ -73,12 +74,13 @@ export function createFetcher(api) {
     return { status: 0 };
   }
 
-  async function refreshAntigravity(provider, usageTab, focused) {
+  async function refreshAntigravity(provider, usageTab, focused, account) {
     const base = await api.windows.getLastFocused().catch(() => null);
     const width = 960, height = 720;
     const url = new URL(provider.startUrl);
     const accountPath = usageTab && new URL(usageTab.url).pathname;
-    if (/^\/u\/\d+\/remote\/?$/.test(accountPath)) url.pathname = accountPath;
+    if (account?.authuser) url.pathname = `/u/${account.authuser}/remote`;
+    else if (/^\/u\/\d+\/remote\/?$/.test(accountPath)) url.pathname = accountPath;
     const options = { url: url.href, type: "popup", focused, width, height };
     if (base && Number.isFinite(base.left) && Number.isFinite(base.width)) {
       options.left = Math.max(0, base.left + base.width - width - 16);
@@ -88,20 +90,20 @@ export function createFetcher(api) {
     const tab = win.tabs?.[0] || (await api.tabs.query({ windowId: win.id }))[0];
     ownedTabs.add(tab.id);
     try {
-      const first = await readFreshPage(tab.id, provider);
+      const first = await readFreshPage(tab.id, provider, undefined, account);
       if (first.status !== 404) return first;
       const before = await probe(tab.id);
       const current = await api.tabs.get(tab.id).catch(() => undefined);
       if (!before?.documentId || before.result?.origin !== provider.origin ||
           !current || current.windowId !== win.id || current.pinned || current.pendingUrl ||
-          !isReusableTabUrl(current.url, provider)) return first;
+          !isReusableTabUrl(current.url, provider, account)) return first;
       await api.tabs.reload(tab.id);
-      return await readFreshPage(tab.id, provider, before.documentId);
+      return await readFreshPage(tab.id, provider, before.documentId, account);
     } finally {
       try {
         const current = await api.tabs.get(tab.id);
         if (current.windowId === win.id && !current.pinned &&
-            isReusableTabUrl(current.url, provider) && !current.pendingUrl) {
+            isReusableTabUrl(current.url, provider, account) && !current.pendingUrl) {
           await api.tabs.remove(tab.id);
         }
       } catch { /* The user may have closed the tab already. */ }
@@ -111,30 +113,31 @@ export function createFetcher(api) {
 
   return {
     ownedTabs,
-    async fetch(provider, { focused = false } = {}) {
+    // [account]: an added account (see readUsageInPage); undefined for a service's first account.
+    async fetch(provider, { focused = false } = {}, account = undefined) {
       let created;
       try {
         const tabs = (await api.tabs.query({ url: `${provider.origin}/*` })).filter(tab =>
-          onSite(tab, provider) && !tab.discarded && !tab.frozen && !tab.incognito && isReusableTabUrl(tab.url, provider));
+          onSite(tab, provider) && !tab.discarded && !tab.frozen && !tab.incognito && isReusableTabUrl(tab.url, provider, account));
         const score = tab => (tab.url === provider.usageUrl || (provider.id === "gemini" && isReusableTabUrl(tab.url, provider)) ? 100 : 0)
           + (tab.active ? 20 : 0) + (tab.status === "complete" ? 10 : 0);
         tabs.sort((a, b) => score(b) - score(a));
-        if (provider.id === "antigravity") return await refreshAntigravity(provider, tabs[0], focused);
+        if (provider.id === "antigravity") return await refreshAntigravity(provider, tabs[0], focused, account);
         let tab;
         for (const candidate of tabs) {
           if (await ready(candidate, provider)) { tab = candidate; break; }
         }
         if (tab) {
           try {
-            const result = await readTab(provider, tab);
+            const result = await readTab(provider, tab, undefined, undefined, account);
             if (result.status !== 404 && result.status !== 0) return result;
             if (provider.id !== "gemini" && result.status === 404) return result;
           } catch { /* Stale or navigating tab; fall back to a fresh temporary tab. */ }
         }
-        tab = await api.tabs.create({ url: provider.startUrl, active: false });
+        tab = await api.tabs.create({ url: accountUrl(provider, account), active: false });
         created = tab.id;
         ownedTabs.add(created);
-        return await readFreshPage(created, provider);
+        return await readFreshPage(created, provider, undefined, account);
       } finally {
         if (created !== undefined) {
           // Never close a temporary tab the user has since selected, navigated off-site or pinned.

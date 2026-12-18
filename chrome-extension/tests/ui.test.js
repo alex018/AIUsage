@@ -294,3 +294,27 @@ test("disconnected services hide once one is connected; the footer can show them
     assert.equal(ui.doc.querySelector(".service-card.claude"), null);
   } finally { ui.cleanup(); }
 });
+
+test("several accounts of a service each get a named card, with Add and Remove in their menus", async () => {
+  const ui = await setup({
+    claude: { enabled: true, snapshot: snapshot(), who: "someone@example.com",
+      available: [{ org: "team-org", name: "Team <Space>" }, { org: "added-org", name: "Added Org" }] },
+    "claude~1": { enabled: true, snapshot: snapshot(), provider: "claude", account: { id: "claude~1", provider: "claude", org: "added-org", name: "Added Org" } },
+    gemini: { enabled: true, snapshot: snapshot({ provider: "gemini" }) },
+  });
+  try {
+    const cards = [...ui.doc.querySelectorAll(".service-card")];
+    assert.deepEqual(cards.filter(card => card.classList.contains("claude")).map(card => card.querySelector(".account-label")?.textContent),
+      ["someone@example.com", "Added Org"]);
+    // One service, one account: no label.
+    assert.equal(ui.doc.querySelector(".service-card.gemini .account-label"), null);
+    const add = [...ui.doc.querySelectorAll('[data-action="add-account"]')].map(button => button.textContent);
+    // Added Org is already shown; names are text, never HTML.
+    assert.deepEqual(add, ["Add Team <Space>", "Add another Google account"]);
+    assert.equal(ui.doc.querySelector(".account-label b"), null);
+    await ui.click('[data-action="add-account"][data-ref="team-org"]');
+    assert.deepEqual(ui.messages.find(message => message.type === "add-account"), { type: "add-account", id: "claude", ref: "team-org" });
+    assert.equal(ui.doc.querySelector('[data-action="disconnect"][data-id="claude~1"]').textContent, "Remove this account");
+    assert.match(ui.doc.querySelector(".overview p").textContent, /3 of 5 connected/);
+  } finally { ui.cleanup(); }
+});

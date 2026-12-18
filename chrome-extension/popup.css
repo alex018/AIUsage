@@ -40,6 +40,8 @@ h1 { font-size: 24px; font-weight: 550; letter-spacing: -.8px; margin: 0 0 9px; 
 .provider-title { flex: 1; min-width: 0; }
 h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -.15px; }
 .provider-title p { color: var(--subtle); font-size: 9px; margin: 4px 0 0; }
+/* Which account a card is, when a service has several (organization, workspace or email). */
+.account-label { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); font-weight: 500; }
 .plan { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8px; letter-spacing: .2px; color: var(--muted); font-weight: 500; border: 1px solid var(--border); padding: 2px 5px; border-radius: 4px; }
 .connect-button { border: 1px solid #a4d8b43b; background: #a4d8b40c; border-radius: 6px; padding: 7px 11px; font-size: 10px; color: var(--green); }
 .connect-button:hover { background: #a4d8b420; }
@@ -111,6 +113,7 @@ body:not(.dashboard) .service-card { min-height: 0; padding: 10px 12px; border-r
 body:not(.dashboard) #app.many .list-toolbar, body:not(.dashboard) #app.many .overview p { display: none; }
 body:not(.dashboard) #app.many .overview { padding: 2px 1px 8px; }
 body:not(.dashboard) .services.many { gap: 6px; }
+body:not(.dashboard) .services.scroll { overflow-y: auto; }
 body:not(.dashboard) .services.many .service-card { padding: 8px 12px; }
 body:not(.dashboard) .services.many .limit-grid { margin-top: 4px; }
 body:not(.dashboard) .services.many .pool-title { margin-top: 6px; }
@@ -125,6 +128,7 @@ body:not(.dashboard) .gemini .provider-mark { font-size: 24px; }
 body:not(.dashboard) .antigravity .provider-mark { font-size: 16px; }
 body:not(.dashboard) h2 { flex-wrap: nowrap; font-size: 12px; line-height: 16px; }
 body:not(.dashboard) .plan { max-width: 90px; }
+body:not(.dashboard) .account-label { max-width: 110px; }
 .popup-status { font-size: 9px; line-height: 12px; margin-top: 2px; }
 .card-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; font-size: 8px; color: var(--subtle); }
 .error-details > summary { cursor: pointer; color: var(--warn); list-style: none; font-size: 9px; }
