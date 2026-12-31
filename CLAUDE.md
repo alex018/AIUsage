@@ -112,6 +112,16 @@ compileSdk 37, minSdk 26.
 Bump `versionName` and `versionCode` in `app/build.gradle.kts` for every new build; the app shows its version at the
 bottom of its screen.
 
+## Version numbers
+The user's rule for all their projects (since 2026-12-31): the version says when it was made.
+- The date plus a letter, `YYYYMMDD` + `A`: `20261231A`. The next version of the same day is `B`, then `C`. A new day starts at `A` again.
+- Look at the last version before picking the letter, on GitHub too: a version is never used twice. Every build handed to the user gets a new one.
+- People see this version everywhere: in the app, in the file name, in commit messages.
+- Android: `versionName` is the date version. `versionCode` stays a plain number, +1 for each build: a lower one never installs over a higher one.
+- Where only numbers are allowed (the extension's `manifest.json`, `package.json` and `package-lock.json`): `YY.M.DDNN`, with A = 01, B = 02. `20261231A` is `26.12.3101`, `20270105B` is `27.1.502`. The app still shows people the date version.
+- Chrome shows `version_name` from `manifest.json` instead of `version`: put the date version there, and let the popup read it.
+- Each app in this repo keeps its own version, as before.
+
 ## Gotchas
 - A widget layout (RemoteViews) may only use allowed view classes. A plain `<View>` makes the whole widget show
   "Can't load widget". Use `ImageView`, `FrameLayout`, `TextView`, etc.
